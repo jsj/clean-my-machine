@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { chmod, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, rename, rm, readdir, utimes, writeFile } from 'fs/promises';
 import { execFileSync } from 'child_process';
 import { join } from 'path';
-const { home } = vi.hoisted(() => ({ home: `/private/tmp/mac-cleaner-git-${process.pid}` }));
+const { home } = vi.hoisted(() => ({ home: (process.platform === 'win32' ? process.env.TEMP! + `\\mac-cleaner-git-${process.pid}` : `/private/tmp/mac-cleaner-git-${process.pid}`) }));
 vi.mock('os', async (original) => ({ ...await original<typeof import('os')>(), homedir: () => home }));
 import { runScans, getScanner } from '../scanners/index.js';
 import { clearConfigCache } from '../utils/config.js';
+vi.mock('fs/promises', async original => { const fs = await original<typeof import('fs/promises')>(); return { ...fs, readdir: vi.fn(fs.readdir) }; });
 import { GitBatch, newMetrics } from './eligibility.js';
 let root: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, stdio: 'pipe' }).toString().trim();
@@ -37,7 +38,7 @@ it('protects conflict stages and tracked symlink entries', async () => {
   execFileSync('git', ['-C', root, 'update-index', '-z', '--index-info'], { input: `100644 ${blob} 1\ttarget/conflict\0` });
   expect((await scan()).totalItems).toBe(0);
   git('update-index', '--force-remove', 'target/conflict');
-  await symlink('/unfollowed', join(root, 'target/link')); git('add', 'target/link');
+  git('update-index', '--add', '--cacheinfo', `120000,${blob},target/link`);
   expect((await scan()).totalItems).toBe(0);
 });
 it('fails closed when Git is missing, HEAD is broken or .git is invalid', async () => {
@@ -59,10 +60,11 @@ it('counts Git queries per worktree batch regardless of candidate count', async 
   expect(metrics.gitProcesses).toBe(5);
 });
 it('vetoes unreadable descendants and reports partial root failures', async () => {
-  const blocked = join(root, 'target/blocked'); await mkdir(blocked); await chmod(blocked, 0);
+  const blocked = join(root, 'target/blocked'); await mkdir(blocked);
+  vi.mocked(readdir).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
   try {
     const result = await scan(); expect(result.totalItems).toBe(0); expect(result.results[0].error).toBeDefined();
-  } finally { await chmod(blocked, 0o700); }
+  } finally { vi.mocked(readdir).mockRestore(); }
 });
 it('rechecks marker identity and configured exclusions after preview', async () => {
   const result = await scan();

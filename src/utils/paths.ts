@@ -1,5 +1,6 @@
 import { homedir } from 'os';
-import { join, resolve } from 'path';
+import { join, resolve, relative, sep, isAbsolute } from 'path';
+import { containsPath, samePath, windowsSystemPaths } from './path-safety.js';
 
 export const HOME = homedir();
 
@@ -53,7 +54,7 @@ export const PATHS = {
 export function expandPath(path: string, allowOutsideHome = false): string {
   let expanded = path;
   
-  if (path.startsWith('~/')) {
+  if (path.startsWith('~/') || path.startsWith('~' + sep)) {
     expanded = join(HOME, path.slice(2));
   } else if (path === '~') {
     expanded = HOME;
@@ -64,7 +65,7 @@ export function expandPath(path: string, allowOutsideHome = false): string {
   
   // Security check: ensure the resolved path is within home directory
   if (!allowOutsideHome && path.startsWith('~')) {
-    if (!resolved.startsWith(HOME + '/') && resolved !== HOME) {
+    if (!containsPath(HOME, resolved)) {
       throw new Error(`Path traversal detected: ${path} resolves outside home directory`);
     }
   }
@@ -77,7 +78,7 @@ export function expandPath(path: string, allowOutsideHome = false): string {
  * This is a quick check before more expensive operations.
  */
 export function hasTraversalPattern(path: string): boolean {
-  // Check for common traversal patterns
+  path = path.split(sep).join('/');
   return path.includes('../') || 
          path.includes('/..') || 
          path === '..' ||
@@ -89,6 +90,7 @@ export function hasTraversalPattern(path: string): boolean {
  * Note: This is duplicated in fs.ts for performance. Keep them in sync.
  */
 const SYSTEM_PATHS = [
+  ...windowsSystemPaths,
   '/System',
   '/usr',
   '/bin',
@@ -107,7 +109,7 @@ const SYSTEM_PATHS = [
  */
 export function isSystemPath(path: string): boolean {
   const resolved = resolve(path);
-  return SYSTEM_PATHS.some((p) => resolved === p || resolved.startsWith(p + '/'));
+  return SYSTEM_PATHS.some(p => containsPath(p, resolved));
 }
 
 /**
@@ -115,8 +117,8 @@ export function isSystemPath(path: string): boolean {
  * Inverse of expandPath.
  */
 export function contractPath(absolutePath: string): string {
-  if (absolutePath.startsWith(HOME)) {
-    return absolutePath.replace(HOME, '~');
+  if (isAbsolute(absolutePath) && containsPath(HOME, absolutePath)) {
+    return samePath(HOME, absolutePath) ? '~' : '~/' + relative(HOME, absolutePath).split(sep).join('/');
   }
   return absolutePath;
 }
@@ -153,7 +155,7 @@ export function truncateDirectoryPath(
   }
  
   // 3: Split for truncation
-  const parts = displayPath.split('/').filter((p) => p.length > 0);
+  const parts = displayPath.split(/[\\/]/).filter((p) => p.length > 0);
  
   // For very short paths (1 or 2), just hard truncate
   if (parts.length <= 2) {

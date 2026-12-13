@@ -1,3 +1,4 @@
+import { containsPath, samePath } from '../utils/path-safety.js';
 import { spawn } from 'child_process';
 import { lstat, realpath } from 'fs/promises';
 import { homedir } from 'os';
@@ -11,7 +12,7 @@ export class EligibilityError extends Error {
   constructor(readonly reason: string) { super(reason); }
 }
 export function contains(parent: string, path: string): boolean {
-  return path === parent || path.startsWith(parent + '/');
+  return containsPath(parent, path);
 }
 export function reasonOf(error: unknown): string {
   if (error instanceof EligibilityError) return error.reason;
@@ -26,7 +27,7 @@ function segmentMatch(pattern: string, name: string): boolean {
   return new RegExp('^' + pattern.replace(/[.+^$()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 's').test(name);
 }
 export function matchesExclude(pattern: string, path: string): boolean {
-  const parts = path.split('/');
+  const parts = path.replaceAll('\\', '/').split('/');
   if (!pattern.includes('/')) return parts.some((part) => segmentMatch(pattern, part));
   const patterns = pattern.split('/');
   const match = (i: number, j: number): boolean => {
@@ -68,7 +69,7 @@ export async function normalizePolicy(categories: RepoCategoryId[], options: Sca
     const lexical = resolve(input.startsWith('~/') ? join(homedir(), input.slice(2)) : input);
     try {
       const path = await realpath(lexical);
-      if (![home, '/Users', '/Volumes'].some((base) => path.startsWith(base + '/')) || [home, '/Users', '/Volumes'].includes(path)) throw new EligibilityError('INVALID_ROOT');
+      if (![home, '/Users', '/Volumes'].some((base) => containsPath(base, path) && !samePath(base, path)) || [home, '/Users', '/Volumes'].includes(path)) throw new EligibilityError('INVALID_ROOT');
       const stat = await lstat(path);
       if (!stat.isDirectory()) throw new EligibilityError('INVALID_ROOT');
       if (!roots.some((r) => r.input === lexical && r.nodeOnly === nodeOnly)) roots.push({ input: lexical, path, nodeOnly, dev: stat.dev, ino: stat.ino });
@@ -213,7 +214,7 @@ export async function validateSelected(items: CleanableItem[], category: RepoCat
       if (!policy) throw new EligibilityError('MISSING_CONTEXT');
       if (!policy.categories.includes(category)) throw new EligibilityError('CATEGORY_DISABLED');
       const maxDepth = policy.maxDepth;
-      const withinDepth = (roots: readonly RepoRoot[]) => roots.some((r) => contains(r.path, dirname(item.path)) && relative(r.path, dirname(item.path)).split('/').filter(Boolean).length <= maxDepth && (category === 'node-modules' || !r.nodeOnly));
+      const withinDepth = (roots: readonly RepoRoot[]) => roots.some((r) => contains(r.path, dirname(item.path)) && relative(r.path, dirname(item.path)).split(/[\\/]/).filter(Boolean).length <= maxDepth && (category === 'node-modules' || !r.nodeOnly));
       if (!withinDepth(policy.roots) || !withinDepth(currentRoots)) throw new EligibilityError('OUT_OF_ROOT');
       validatePatterns(policy.excludePaths);
       await checkIdentity(item.path, policy, evidence);

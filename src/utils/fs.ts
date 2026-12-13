@@ -1,5 +1,6 @@
+import { containsPath, samePath, windowsSystemPaths } from './path-safety.js';
 import { lstat, readdir, rm, access, unlink, realpath } from 'fs/promises';
-import { dirname, join, resolve } from 'path';
+import { dirname, join, resolve, parse } from 'path';
 import { homedir } from 'os';
 import type { CleanableItem } from '../types.js';
 import { sanitizeDisplayName } from './display.js';
@@ -10,6 +11,7 @@ import { debugError, errorCode, isExpectedFsError } from './errors.js';
  * This is a security safeguard against accidental or malicious deletion.
  */
 const PROTECTED_PATHS = [
+  ...windowsSystemPaths,
   '/System',
   '/usr',
   '/bin',
@@ -45,12 +47,12 @@ export function isProtectedPath(path: string): boolean {
   const resolved = resolve(path);
   
   // First check if it's in an explicitly allowed location (like /tmp, /var/folders)
-  const isAllowed = ALLOWED_PATHS.some((p) => resolved === p || resolved.startsWith(p + '/'));
+  const isAllowed = ALLOWED_PATHS.some((p) => containsPath(p, resolved));
   if (isAllowed) {
     return false;
   }
   
-  return PROTECTED_PATHS.some((p) => resolved === p || resolved.startsWith(p + '/'));
+  return PROTECTED_PATHS.some((p) => containsPath(p, resolved));
 }
 
 /**
@@ -66,13 +68,13 @@ export function validatePathSafety(path: string): string | null {
   }
   
   // Check for root directory
-  if (resolved === '/') {
+  if (resolved === parse(resolved).root) {
     return 'Refusing to delete root directory';
   }
   
   // Check for home directory itself
   const home = homedir();
-  if (resolved === home) {
+  if (samePath(resolved, home)) {
     return 'Refusing to delete home directory';
   }
   

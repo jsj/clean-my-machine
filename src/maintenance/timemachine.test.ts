@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { spawn } from 'child_process';
 import { clearTimeMachineSnapshots, listTimeMachineSnapshotDates } from './timemachine.js';
@@ -6,6 +6,8 @@ import { clearTimeMachineSnapshots, listTimeMachineSnapshotDates } from './timem
 vi.mock('child_process', () => ({
   spawn: vi.fn(),
 }));
+
+afterEach(() => vi.unstubAllGlobals());
 
 interface FakeProcess extends EventEmitter {
   stdout: EventEmitter;
@@ -97,7 +99,7 @@ describe('clearTimeMachineSnapshots', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Exercise the unprivileged path regardless of who runs the suite
-    vi.spyOn(process, 'getuid').mockReturnValue(501);
+    vi.stubGlobal('process', Object.assign(Object.create(process), { getuid: vi.fn(() => 501) }));
   });
 
   it('does not spawn anything in dry-run mode', async () => {

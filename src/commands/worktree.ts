@@ -105,7 +105,7 @@ async function removableWorktree(path: string, directories: string[] | null) {
   return { target, commonDir, commit, device: identity.dev, inode: identity.ino };
 }
 
-export async function reviewAgentWorktrees(): Promise<void> {
+export async function reviewAgentWorktrees(readDirectories = processDirectories): Promise<void> {
   console.log('Looking for older and orphaned worktrees…');
   const { results } = await runScans(['git-worktrees']);
   const result = results[0];
@@ -115,7 +115,7 @@ export async function reviewAgentWorktrees(): Promise<void> {
     return;
   }
 
-  const directories = await processDirectories();
+  const directories = await readDirectories();
   const eligible = new Map<string, Awaited<ReturnType<typeof removableWorktree>>>();
   const choices = [];
   for (const item of result.items) {
@@ -144,7 +144,7 @@ export async function reviewAgentWorktrees(): Promise<void> {
     if (!await confirm({ message: `Remove ${sanitizeDisplayName(reviewed.target)}?`, default: false })) return;
 
     const volumesBefore = await measureCleanupVolumes([reviewed.target]);
-    const current = await removableWorktree(path, await processDirectories());
+    const current = await removableWorktree(path, await readDirectories());
     if (current.target !== reviewed.target || current.commonDir !== reviewed.commonDir
         || current.commit !== reviewed.commit || current.device !== reviewed.device || current.inode !== reviewed.inode) {
       throw new Error('The worktree changed during review. Scan again before removing it.');

@@ -1,6 +1,6 @@
 import { realpath } from 'fs/promises';
 import { realpathSync } from 'fs';
-import { dirname, join, resolve } from 'path';
+import { basename, dirname, join, resolve } from 'path';
 import type { CategoryId, CleanResult, CleanSummary, PreparedCleanup, Scanner, ScanResult } from '../types.js';
 import { contains } from '../repo-artifacts/eligibility.js';
 import { emptyCleanResult, mergeCleanResult } from '../scanners/base-scanner.js';
@@ -23,7 +23,7 @@ export async function cleanSelectedResults(
       const prepared = await scanner.prepareClean(scan.items, options.backupDir, scan.context);
       for (const action of prepared) {
         // Resolve the parent only: a selected symlink is itself an item.
-        const path = action.reason ? resolve(action.item.path) : join(await realpath(dirname(action.item.path)).catch(() => resolve(dirname(action.item.path))), action.item.path.split('/').pop()!);
+        const path = action.reason ? resolve(action.item.path) : join(await realpath(dirname(action.item.path)).catch(() => resolve(dirname(action.item.path))), basename(action.item.path));
         actions.push({ scan, action, path });
       }
     } catch (error) {
@@ -74,7 +74,7 @@ export function scanTotals(results: ScanResult[]): { totalSize: number; totalIte
     if (!parents.has(parent)) {
       try { parents.set(parent, realpathSync(parent)); } catch { parents.set(parent, parent); }
     }
-    return join(parents.get(parent)!, path.split('/').pop()!);
+    return join(parents.get(parent)!, basename(path));
   };
   const files = results.filter((r) => !['docker', 'homebrew'].includes(r.category.id)).flatMap((r) => r.items).map((item) => ({ ...item, path: canonical(item.path) })).sort((a, b) => a.path.length - b.path.length);
   const paths: string[] = [];

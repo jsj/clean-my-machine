@@ -1,7 +1,7 @@
 {
   "name": "clean-my-machine",
   "version": "1.4.4",
-  "description": "macOS CLI tool to free up disk space — removes caches, logs, Homebrew leftovers, Xcode DerivedData, and junk files",
+  "description": "Developer cache and Git worktree review, package upgrades on Windows and macOS, and interactive Mac cleanup",
   "type": "module",
   "bin": {
     "clean-my-machine": "dist/index.mjs"
@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "README.md",
+    "docs/headless.md",
     "LICENSE"
   ],
   "scripts": {
@@ -27,6 +28,7 @@
   "keywords": [
     "mac",
     "macos",
+    "windows",
     "cleaner",
     "cleanup",
     "cli",
@@ -73,7 +75,8 @@
     "ora": "^9.0.0"
   },
   "os": [
-    "darwin"
+    "darwin",
+    "win32"
   ],
   "engines": {
     "node": ">=20.12.0"

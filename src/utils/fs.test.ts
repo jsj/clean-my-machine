@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, writeFile, mkdir, rm, symlink, readFile } from 'fs/promises';
+import { mkdtemp, writeFile, mkdir, rm, symlink as nativeSymlink, readFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir, homedir } from 'os';
 import { createServer, type Server } from 'net';
@@ -22,6 +22,8 @@ function listenOnSocket(path: string): Promise<Server> {
     server.listen(path, () => resolve(server));
   });
 }
+
+const symlink = (target: string, path: string) => nativeSymlink(target, path, process.platform === 'win32' ? 'junction' : undefined);
 
 describe('fs utils', () => {
   let testDir: string;
@@ -132,7 +134,7 @@ describe('fs utils', () => {
       expect(items).toEqual([]);
     });
 
-    it('should skip unix sockets', async () => {
+    it.skipIf(process.platform === 'win32')('should skip unix sockets', async () => {
       await writeFile(join(testDir, 'file.txt'), 'content');
       const server = await listenOnSocket(join(testDir, 'live.sock'));
 
@@ -144,7 +146,7 @@ describe('fs utils', () => {
       }
     });
 
-    it('should skip a runtime directory holding a socket', async () => {
+    it.skipIf(process.platform === 'win32')('should skip a runtime directory holding a socket', async () => {
       const runtimeDir = join(testDir, 'podman');
       await mkdir(runtimeDir);
       await writeFile(join(runtimeDir, 'gvproxy.log'), 'log output');
@@ -158,7 +160,7 @@ describe('fs utils', () => {
       }
     });
 
-    it('should skip a runtime directory holding a nested socket', async () => {
+    it.skipIf(process.platform === 'win32')('should skip a runtime directory holding a nested socket', async () => {
       const nestedDir = join(testDir, 'app', 'run');
       await mkdir(nestedDir, { recursive: true });
       const server = await listenOnSocket(join(nestedDir, 'app.sock'));

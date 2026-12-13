@@ -43,11 +43,13 @@ vi.mock('child_process', () => ({
   },
 }));
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe('flushDnsCache', () => {
   beforeEach(() => {
     spawnCalls.length = 0;
     respond = () => ({ code: 0 });
-    vi.spyOn(process, 'getuid').mockReturnValue(501);
+    vi.stubGlobal('process', Object.assign(Object.create(process), { getuid: vi.fn(() => 501) }));
   });
 
   afterEach(() => {

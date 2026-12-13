@@ -9,12 +9,14 @@ import select from '@inquirer/select';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runScans } from '../scanners/index.js';
 import { CATEGORIES } from '../types.js';
-import { reviewAgentWorktrees } from './worktree.js';
+import { reviewAgentWorktrees as review } from './worktree.js';
 
 vi.mock('@inquirer/confirm', () => ({ default: vi.fn() }));
 vi.mock('@inquirer/select', () => ({ default: vi.fn() }));
 vi.mock('../scanners/index.js', () => ({ runScans: vi.fn() }));
 
+// Keep Git real. Only the macOS lsof probe needs a stand-in elsewhere.
+const reviewAgentWorktrees = () => process.platform === 'darwin' ? review() : review(async () => [process.cwd()]);
 let directory: string;
 let source: string;
 let target: string;
@@ -46,7 +48,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await rm(directory, { recursive: true, force: true });
+  await rm(directory, { recursive: true, force: true, maxRetries: 5 });
 });
 
 it('removes a confirmed clean linked worktree through Git', async () => {
@@ -101,7 +103,7 @@ it('preserves a worktree with changes hidden from Git status', async () => {
   expect(existsSync(target)).toBe(true);
 });
 
-it('shows why a worktree with an active process is protected', async () => {
+it.skipIf(process.platform !== 'darwin')('shows why a worktree with an active process is protected', async () => {
   const child = spawn('/bin/sleep', ['30'], { cwd: target });
   try {
     await once(child, 'spawn');
@@ -121,7 +123,7 @@ it('shows why a worktree with an active process is protected', async () => {
   }
 });
 
-it('rechecks for processes that start during confirmation', async () => {
+it.skipIf(process.platform !== 'darwin')('rechecks for processes that start during confirmation', async () => {
   let active: ReturnType<typeof spawn> | undefined;
   try {
     vi.mocked(confirm).mockImplementation(async () => {
@@ -186,7 +188,8 @@ it('leaves the checkout intact when returning to the menu or declining removal',
 });
 
 it('preserves a directory that Git cannot verify as a linked checkout', async () => {
-  await writeFile(join(target, '.git'), 'gitdir: /missing-worktree-metadata\n');
+  // Git for Windows marks this file hidden, so open it without O_CREAT.
+  await writeFile(join(target, '.git'), 'gitdir: /missing-worktree-metadata\n', { flag: 'r+' });
   await reviewAgentWorktrees();
 
   expect(confirm).not.toHaveBeenCalled();

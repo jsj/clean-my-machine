@@ -5,7 +5,7 @@ import { join } from 'path';
 // Isolate the config helpers from the real home directory: config.ts resolves its
 // well-known config paths from homedir() at import time.
 const { FAKE_HOME } = vi.hoisted(() => {
-  return { FAKE_HOME: `/tmp/mac-cleaner-config-home-${process.pid}` };
+  return { FAKE_HOME: (process.platform === 'win32' ? process.env.TEMP! + `\\mac-cleaner-config-home-${process.pid}` : `/tmp/mac-cleaner-config-home-${process.pid}`) };
 });
 
 vi.mock('os', async () => {

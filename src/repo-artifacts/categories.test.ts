@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { execFileSync } from 'child_process';
-const { home } = vi.hoisted(() => ({ home: `/private/tmp/mac-cleaner-categories-${process.pid}` }));
+const { home } = vi.hoisted(() => ({ home: (process.platform === 'win32' ? process.env.TEMP! + `\\mac-cleaner-categories-${process.pid}` : `/private/tmp/mac-cleaner-categories-${process.pid}`) }));
 vi.mock('os', async (original) => ({ ...await original<typeof import('os')>(), homedir: () => home }));
 import { clearConfigCache } from '../utils/config.js';
 import { runScans } from '../scanners/index.js';

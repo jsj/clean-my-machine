@@ -230,6 +230,7 @@ function uniquePaths(paths: string[]): string[] {
 
 function inferMainRepo(gitDir: string): string | undefined {
   const marker = '/.git/worktrees/';
+  gitDir = gitDir.replaceAll('\\', '/');
   const index = gitDir.lastIndexOf(marker);
   if (index === -1) return undefined;
   return gitDir.slice(0, index);

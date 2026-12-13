@@ -46,8 +46,8 @@ describe('expandPath', () => {
   });
 
   it('should resolve paths without ~', () => {
-    expect(expandPath('/usr/local')).toBe('/usr/local');
-    expect(expandPath('/tmp')).toBe('/tmp');
+    expect(expandPath('/usr/local')).toBe(resolve('/usr/local'));
+    expect(expandPath('/tmp')).toBe(resolve('/tmp'));
   });
 
   it('should throw error for path traversal attempts from home', () => {
@@ -57,7 +57,7 @@ describe('expandPath', () => {
 
   it('should allow paths outside home when allowOutsideHome is true', () => {
     const result = expandPath('~/../../tmp', true);
-    expect(result).toBe('/tmp');
+    expect(result).toBe(resolve(HOME, '../../tmp'));
   });
 
   it('should resolve relative path components', () => {

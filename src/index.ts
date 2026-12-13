@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
+import { supportsMacCommands } from './platform.js';
 import select from '@inquirer/select';
+import { registerHeadlessCommands } from './headless/cli.js';
 import { reviewAgentWorktrees } from './commands/worktree.js';
 import { packageMaintenance } from './commands/packages.js';
 import { browseLargestFolders } from './commands/storage.js';
@@ -46,6 +48,11 @@ function handleFatalError(error: unknown): never {
     process.exit(0);
   }
 
+  if (process.argv.includes('--ndjson') || process.argv.includes('--json')) {
+    const record = { schemaVersion: 1, type: 'error', error: { message: formatError(error) } };
+    console.log(JSON.stringify(record));
+    process.exit(1);
+  }
   console.error(`\nError: ${formatError(error)}`);
   if (isDebugEnabled() && error instanceof Error && error.stack) {
     console.error(error.stack);
@@ -89,12 +96,22 @@ function setupGracefulShutdown(): void {
 setupErrorHandlers();
 setupGracefulShutdown();
 
-const program = new Command();
+const program = new Command().enablePositionalOptions();
+const machineOutput = process.argv.includes('--ndjson') || process.argv.includes('--json');
+if (machineOutput) {
+  program.configureOutput({ writeErr: () => {} });
+  program.exitOverride(error => {
+    if (error.exitCode === 0) process.exit(0);
+    throw error;
+  });
+}
 
 program
   .name(pkg.name)
-  .description('Open source CLI tool to clean your Mac')
+  .description('Developer cleanup and package review for Mac and Windows')
   .version(pkg.version)
+  .option('--json', 'Machine-readable JSON output')
+  .option('--ndjson', 'Machine-readable newline-delimited JSON output')
   .option('--root <path>', 'Repository root override (repeatable)', appendOption)
   .option('--include <ecosystems>', 'Add ecosystems (node,rust,go)', parseEcosystems)
   .option('--exclude <pattern>', 'Keep matching repository paths (repeatable)', appendOption)
@@ -348,4 +365,32 @@ program
     console.log('Use --list to show backups, --restore <dir> to bring one back, or --clean to remove old ones.');
   }));
 
+registerHeadlessCommands(program);
+program.hook('preAction', (_parent, command) => {
+  const name = command.name();
+  const parent = command.parent?.name();
+  const outputOptions = command.optsWithGlobals();
+  if (outputOptions.json && outputOptions.ndjson) throw new Error('Choose either --json or --ndjson.');
+  if (process.platform === 'linux') throw new Error('Linux support is deferred until it can be tested.');
+  if (!supportsMacCommands && parent !== 'packages' && parent !== 'review') {
+    throw new Error('Windows supports packages inventory/upgrade/runtimes and review caches/worktrees. Run --help for usage.');
+  }
+  const agentCommand = parent === 'review' || parent === 'packages';
+  if (!agentCommand && outputOptions.ndjson) throw new Error('Use --ndjson with packages or review.');
+  if (!agentCommand && outputOptions.json) {
+    if (!['scan', 'clean'].includes(name)) throw new Error('This command does not support JSON output.');
+    command.setOptionValue('json', true);
+  }
+  if (machineOutput || !process.stdin.isTTY || !process.stdout.isTTY) {
+    const options = command.opts();
+    if (name === pkg.name) throw new Error('Headless mode requires an explicit command. Use scan --json, or on Windows packages inventory --ndjson.');
+    if (outputOptions.live && !(name === 'clean' && outputOptions.json)) throw new Error('--live requires an interactive terminal. Use --json or --ndjson.');
+    if (name === 'uninstall') throw new Error('Headless uninstall is unavailable; use an interactive terminal.');
+    if (name === 'clean' && parent !== 'xcode' && (!(options.all || options.categories?.length) || (!options.dryRun && !program.opts().dryRun && !options.yes))) {
+      throw new Error('Headless clean requires --all or --categories, and --yes for writes; use --dry-run to preview.');
+    }
+    if (name === 'maintenance' && !(options.dns || options.purgeable || options.timemachine)) throw new Error('Select explicit maintenance tasks.');
+    if (name === 'maintenance' && !options.yes && !options.dryRun && !program.opts().dryRun) throw new Error('Headless maintenance requires --yes or --dry-run.');
+  }
+});
 program.parseAsync().catch(handleFatalError);

@@ -1,8 +1,9 @@
+import { tmpdir as fixtureTmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink as nativeSymlink, utimes, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { execFileSync } from 'child_process';
-const { home } = vi.hoisted(() => ({ home: `/private/tmp/mac-cleaner-repo-${process.pid}` }));
+const { home } = vi.hoisted(() => ({ home: (process.platform === 'win32' ? process.env.TEMP! + `\\mac-cleaner-repo-${process.pid}` : `/private/tmp/mac-cleaner-repo-${process.pid}`) }));
 vi.mock('os', async (original) => ({ ...await original<typeof import('os')>(), homedir: () => home }));
 import { NodeModulesScanner } from '../scanners/node-modules.js';
 import { clearConfigCache, initConfig } from '../utils/config.js';
@@ -11,6 +12,8 @@ import { BaseScanner } from '../scanners/base-scanner.js';
 import { CATEGORIES } from '../types.js';
 import { restoreBackup, getBackupDir } from '../utils/backup.js';
 import { matchesExclude, validatePatterns } from './eligibility.js';
+
+const symlink = (target: string, path: string) => nativeSymlink(target, path, process.platform === 'win32' ? 'junction' : undefined);
 
 let root: string;
 const scanner = new NodeModulesScanner();
@@ -73,7 +76,7 @@ describe('repository safety fixtures', () => {
     const path = await artifact();
     git('init', '-q');
     git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.test');
-    const tracked = join(path, 'tab\tline\nfile');
+    const tracked = join(path, process.platform === 'win32' ? 'space unicode é file' : 'tab\tline\nfile');
     await writeFile(tracked, 'tracked');
     git('add', '.'); git('commit', '-qm', 'fixture');
     git('rm', '--cached', tracked);
@@ -175,7 +178,7 @@ describe('request policy and execution', () => {
   it('dry-run and real mode reject missing/protected/unsupported backup paths alike', async () => {
     class Files extends BaseScanner { category = CATEGORIES.trash; async scan() { return this.createResult([]); } }
     const files = new Files();
-    const outside = await mkdtemp('/private/tmp/mac-cleaner-external-');
+    const outside = await mkdtemp(join(fixtureTmpdir(), 'mac-cleaner-external-'));
     try {
       await writeFile(join(outside, 'file'), 'data');
       const items = ['/System/test', join(root, 'missing'), join(outside, 'file')].map((path) => ({ path, size: 4, name: path, isDirectory: false }));

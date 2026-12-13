@@ -1,3 +1,4 @@
+import { containsPath, samePath } from './path-safety.js';
 import { readFile, writeFile, access } from 'fs/promises';
 import { join, resolve } from 'path';
 import { homedir } from 'os';
@@ -148,7 +149,7 @@ function validateConfig(config: Partial<Config>): Config {
       if (!Array.isArray(paths) || paths.length > CONFIG_CONSTRAINTS.maxExtraPaths || paths.some((p) => typeof p !== 'string' || !p || p.includes('\0'))) throw new Error('INVALID_ROOTS');
       validated.extraPaths[key] = paths.map((p) => {
         const expanded = resolve(p.startsWith('~/') ? join(home, p.slice(2)) : p);
-        if (![home, '/Users', '/Volumes'].some((base) => expanded.startsWith(base + '/')) || [home, '/Users', '/Volumes'].includes(expanded)) throw new Error('INVALID_ROOT');
+        if (![home, '/Users', '/Volumes'].some((base) => containsPath(base, expanded) && !samePath(base, expanded)) || [home, '/Users', '/Volumes'].includes(expanded)) throw new Error('INVALID_ROOT');
         return expanded;
       });
     }
@@ -183,7 +184,7 @@ export async function loadConfig(configPath?: string, refresh = false): Promise<
     const resolved = resolve(configPath);
     const allowedDirs = [home, join(home, '.config')];
     
-    if (!allowedDirs.some(dir => resolved.startsWith(dir + '/') || resolved === dir)) {
+    if (!allowedDirs.some(dir => containsPath(dir, resolved))) {
       console.warn('Config path must be within home directory, using defaults');
       cachedConfig = { ...DEFAULT_CONFIG, repoPolicyError: 'INVALID_CONFIG_PATH' };
       return cachedConfig;

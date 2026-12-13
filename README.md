@@ -11,7 +11,17 @@ bunx clean-my-machine
 - Browse your largest folders by size, including on external drives.
 - See what Xcode simulators are using. Shut down a simulator before clearing its caches, logs, or temporary files.
 
-## Commands
+## Agent CLI for Windows and macOS
+
+Use the [headless commands](docs/headless.md) to measure developer caches, review Git worktrees and preview package upgrades. Windows supports these commands. Interactive cleanup is available on macOS.
+
+```sh
+clean-my-machine review caches --dry-run --ndjson
+clean-my-machine review worktrees --root . --ndjson
+clean-my-machine packages inventory --ndjson
+```
+
+## Mac commands
 
 ```sh
 bunx clean-my-machine scan

@@ -1,17 +1,18 @@
+import { tmpdir as fixtureTmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'fs/promises';
+import { realpath, mkdtemp, mkdir, writeFile, rm, readFile } from 'fs/promises';
 import { join, resolve } from 'path';
 import { writeFileSync } from 'fs';
 import { spawnSync } from 'child_process';
 let home: string; let root: string;
 beforeEach(async () => {
-  home = await mkdtemp('/private/tmp/mac-cleaner-cli-integration-'); root = join(home, 'projects');
+  home = await realpath(await mkdtemp(join(fixtureTmpdir(), 'mac-cleaner-cli-integration-'))); root = join(home, 'projects');
   await mkdir(join(root, 'target'), { recursive: true }); await writeFile(join(root, 'Cargo.toml'), ''); await writeFile(join(root, 'target/file'), 'data');
 });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 function cli(args: string[]) {
   // An isolated os.homedir mock avoids reading the user's config in this subprocess.
-  const source = `import { mock } from 'bun:test'; import * as os from 'os'; mock.module('os', () => ({ ...os, homedir: () => ${JSON.stringify(home)} })); process.argv = ['bun', 'mac-cleaner', ...${JSON.stringify(args)}]; await import(${JSON.stringify(resolve('src/index.ts'))});`;
+  const source = `import { mock } from 'bun:test'; import * as os from 'os'; mock.module('os', () => ({ ...os, homedir: () => ${JSON.stringify(home)} })); mock.module(${JSON.stringify(resolve('src/platform.ts'))}, () => ({ supportsMacCommands: true })); process.argv = ['bun', 'mac-cleaner', ...${JSON.stringify(args)}]; await import(${JSON.stringify(resolve('src/index.ts'))});`;
   const harness = join(home, 'invoke.ts'); writeFileSync(harness, source);
   const result = spawnSync('bun', [harness], { encoding: 'utf8' });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: () => { if (!result.stdout) throw new Error(result.stderr); return JSON.parse(result.stdout); } };

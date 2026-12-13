@@ -1,5 +1,6 @@
+import { containsPath, samePath } from './path-safety.js';
 import { mkdir, rename, readdir, stat, rm, cp } from 'fs/promises';
-import { join, dirname, resolve, relative } from 'path';
+import { join, dirname, resolve, relative, sep } from 'path';
 import { homedir } from 'os';
 import type { CleanableItem } from '../types.js';
 import { preflightItem } from './fs.js';
@@ -17,7 +18,7 @@ function validateRestorePath(targetPath: string): string | null {
   const resolved = resolve(targetPath);
 
   // Ensure the resolved path is within the home directory
-  if (!resolved.startsWith(home + '/') && resolved !== home) {
+  if (!containsPath(home, resolved)) {
     return `Path traversal detected: ${targetPath} resolves outside home directory`;
   }
 
@@ -74,7 +75,7 @@ export function backupPathFor(originalPath: string, backupDir: string): string |
   const home = homedir();
   const resolved = resolve(originalPath);
 
-  if (!resolved.startsWith(home + '/')) {
+  if (!containsPath(home, resolved) || samePath(home, resolved)) {
     return null;
   }
 
@@ -275,7 +276,7 @@ export async function restoreBackup(backupDir: string): Promise<{ success: numbe
   const resolvedBackupDir = resolve(backupDir);
   if (
     resolvedBackupDir !== BACKUP_DIR &&
-    !resolvedBackupDir.startsWith(BACKUP_DIR + '/')
+    !containsPath(BACKUP_DIR, resolvedBackupDir)
   ) {
     return {
       success: 0,
@@ -307,7 +308,7 @@ export async function restoreBackup(backupDir: string): Promise<{ success: numbe
         // Replace HOME prefix with actual home directory
         // Use a more secure replacement that only matches at the start
         let targetPath: string;
-        if (relFromBackup.startsWith('HOME/')) {
+        if (relFromBackup.startsWith('HOME' + sep)) {
           targetPath = join(home, relFromBackup.slice(5)); // Remove 'HOME/' prefix
         } else if (relFromBackup === 'HOME') {
           // Skip if it's just 'HOME' without a subpath
