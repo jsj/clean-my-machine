@@ -1,5 +1,6 @@
 import { liveReviewPrompt } from '../pickers/live-review.js';
 import chalk from 'chalk';
+import { checkXcodeUpdate } from './xcode-updates.js';
 import type { CategoryId, CategoryGroup, ScanSummary, ScanResult, SafetyLevel, RepoRequestOptions } from '../types.js';
 import { CATEGORIES } from '../types.js';
 import { runAllScans, runScans, getAllScanners } from '../scanners/index.js';
@@ -28,6 +29,7 @@ export async function scanCommand(options: ScanCommandOptions): Promise<ScanSumm
 
   const progress = showProgress ? createScanProgress(total) : null;
 
+  const xcodeCheck = !options.category && !options.live ? checkXcodeUpdate() : undefined;
   let summary: ScanSummary;
 
   const scanOptions = {
@@ -49,10 +51,18 @@ export async function scanCommand(options: ScanCommandOptions): Promise<ScanSumm
 
   progress?.finish();
 
+  const xcode = await xcodeCheck;
   if (options.json) {
-    console.log(JSON.stringify(toJsonSummary(summary, options.verbose), null, 2));
+    console.log(JSON.stringify({ ...toJsonSummary(summary, options.verbose), ...(xcode && { xcode }) }, null, 2));
   } else {
     printScanResults(summary, options.verbose);
+    if (xcode?.status === 'update-available') {
+      console.log(`Xcode update available: ${xcode.installed} → ${xcode.available}`);
+      console.log(`  ${xcode.url}`);
+    } else if (xcode) {
+      const status = xcode.status === 'current' ? 'up to date' : 'update check unavailable';
+      console.log(`Xcode ${xcode.installed} (${status})`);
+    }
   }
 
   // A category that could not be scanned is a partial failure: report it

@@ -1,15 +1,36 @@
+import { spawn } from 'node:child_process';
 import { realpath } from 'fs/promises';
 import { realpathSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import type { CategoryId, CleanResult, CleanSummary, PreparedCleanup, Scanner, ScanResult } from '../types.js';
 import { contains } from '../repo-artifacts/eligibility.js';
 import { emptyCleanResult, mergeCleanResult } from '../scanners/base-scanner.js';
+import { PATHS } from './paths.js';
+import { sanitizeDisplayName } from './display.js';
+
+async function removePnpmStoreWithSudo(): Promise<boolean> {
+  const parent = dirname(PATHS.pnpmCache);
+  if (await realpath(parent).catch(() => undefined) !== parent) return false;
+
+  console.error(`Requesting administrator approval to remove ${sanitizeDisplayName(PATHS.pnpmCache)}`);
+  // Pin the physical parent as cwd before deleting the fixed entry. rm does not
+  // follow a replacement symlink at the store entry.
+  const command = 'cd -P -- "$1" && [ "$(pwd -P)" = "$1" ] && /bin/rm -rf -- store';
+  return new Promise(resolveResult => {
+    const child = spawn('/usr/bin/sudo', ['--', '/bin/sh', '-c', command, 'clean-my-machine', parent], {
+      stdio: ['inherit', 'ignore', 'inherit'],
+    });
+    child.once('error', () => resolveResult(false));
+    child.once('close', code => resolveResult(code === 0));
+  });
+}
+
 
 /** Validate all selected filesystem rows before ancestor suppression. */
 export async function cleanSelectedResults(
   selected: ScanResult[],
   scannerFor: (id: CategoryId) => Scanner,
-  options: { dryRun?: boolean; backupDir?: string; onProgress?: (completed: number, result: ScanResult) => void } = {},
+  options: { dryRun?: boolean; backupDir?: string; authorize?: boolean; onProgress?: (completed: number, result: ScanResult) => void } = {},
 ): Promise<CleanSummary> {
   const results = new Map<ScanResult, CleanResult>();
   const actions: { scan: ScanResult; action: PreparedCleanup; path: string }[] = [];
@@ -40,7 +61,18 @@ export async function cleanSelectedResults(
       result.outcomes!.push({ category: scan.category.id, path: action.item.path, scope: 'item', status: 'skipped', reason: 'SKIPPED_COVERED_BY_PARENT', size: 0 });
       continue;
     }
-    const one = await action.execute(options.dryRun ?? false);
+    let one = await action.execute(options.dryRun ?? false);
+    if (options.authorize && !options.dryRun && !options.backupDir
+      && scan.category.id === 'dev-cache' && action.item.path === PATHS.pnpmCache
+      && ['EACCES', 'EPERM', 'ENOTEMPTY'].includes(one.outcomes?.[0]?.reason ?? '')
+      && await removePnpmStoreWithSudo()) {
+      one = {
+        ...emptyCleanResult(scan.category),
+        cleanedItems: 1,
+        freedSpace: action.item.size,
+        outcomes: [{ category: scan.category.id, path, scope: 'item', status: 'deleted', size: action.item.size }],
+      };
+    }
     mergeCleanResult(result, one);
     if (!one.errors.length && (one.cleanedItems || one.wouldCleanItems)) completed.push(path);
   }

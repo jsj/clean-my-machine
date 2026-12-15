@@ -1,3 +1,4 @@
+import { cleanupItemSummary, notifyCleanupComplete } from '../notifications.js';
 import { measureCleanupVolumes, printFreeSpaceChanges } from '../utils/volumes.js';
 import { liveReviewPrompt } from '../pickers/live-review.js';
 import type { LiveReviewResult } from '../pickers/live-review.js';
@@ -23,6 +24,7 @@ interface InteractiveOptions extends RepoRequestOptions {
   absolutePaths?: boolean;
   filePicker?: boolean;
   dryRun?: boolean;
+  notify?: boolean;
 }
 
 export async function interactiveCommand(options: InteractiveOptions = {}): Promise<CleanSummary | null> {
@@ -217,10 +219,12 @@ export async function interactiveCommand(options: InteractiveOptions = {}): Prom
 
   // Step 7: Show results
   printCleanResults(cleanResults, options.dryRun);
-  await printFreeSpaceChanges(volumesBefore);
+  const freeSpaceChange = await printFreeSpaceChanges(volumesBefore);
 
   if (cleanResults.totalErrors > 0) {
     process.exitCode = 1;
+  } else if (options.notify && !options.dryRun && cleanResults.totalCleanedItems > 0) {
+    notifyCleanupComplete(cleanupItemSummary(cleanResults.totalCleanedItems), freeSpaceChange);
   }
 
   return cleanResults;

@@ -30,7 +30,8 @@ vi.mock('../utils/config.js', async () => {
   return { ...actual, loadConfig: vi.fn(async () => ({ backupEnabled: false })) };
 });
 
-vi.mock('child_process', () => ({
+vi.mock('child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('child_process')>(),
   exec: vi.fn(),
   spawn: vi.fn(() => ({
     unref: vi.fn(),

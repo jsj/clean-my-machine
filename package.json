@@ -1,7 +1,7 @@
 {
   "name": "clean-my-machine",
   "version": "1.4.4",
-  "description": "Developer cache and Git worktree review, package upgrades on Windows and macOS, and interactive Mac cleanup",
+  "description": "Developer cache and Git worktree review, package upgrades on macOS, Windows and Linux, and Mac cleanup",
   "type": "module",
   "bin": {
     "clean-my-machine": "dist/index.mjs"
@@ -10,6 +10,8 @@
   "types": "./dist/index.d.mts",
   "files": [
     "dist",
+    "cli-notify.json",
+    "desktop/build/icon.png",
     "README.md",
     "docs/headless.md",
     "LICENSE"
@@ -28,6 +30,7 @@
   "keywords": [
     "mac",
     "macos",
+    "linux",
     "windows",
     "cleaner",
     "cleanup",
@@ -70,13 +73,15 @@
     "@inquirer/confirm": "^6.0.2",
     "@inquirer/core": "^11.0.2",
     "@inquirer/select": "5.0.2",
+    "@jsjackson/cli-notify": "0.1.0",
     "chalk": "^5.3.0",
     "commander": "^14.0.3",
     "ora": "^9.0.0"
   },
   "os": [
     "darwin",
-    "win32"
+    "win32",
+    "linux"
   ],
   "engines": {
     "node": ">=20.12.0"

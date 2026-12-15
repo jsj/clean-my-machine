@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="porcelain" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#F3FFF9"/>
+      <stop offset="1" stop-color="#C9F3E3"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#porcelain)" fill-rule="evenodd" d="M466 257q46-25 92 0l215 118q31 17 31 48v49q0 34-30 51L558 641q-46 25-92 0L250 523q-30-17-30-51v-49q0-31 31-48zm46 73q-29 63-100 89 71 26 100 89 29-63 100-89-71-26-100-89z"/>
+</svg>

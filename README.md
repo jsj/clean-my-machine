@@ -1,19 +1,18 @@
 ![Clean My Machine. Find your biggest folders.](.README/cover.png)
 
-Find what's taking up space on your Mac and choose what to clear.
+Review developer caches, Git worktrees and package updates on macOS, Windows and Linux. On macOS, you can also scan for cleanable files and choose what to remove.
 
 ```sh
 bunx clean-my-machine
 ```
 
-- Scan for caches, logs, and old build files. Choose what to delete, then review Homebrew, npm, and Bun updates.
-- Review older Git worktrees and confirm removal of eligible clean checkouts.
-- Browse your largest folders by size, including on external drives.
-- See what Xcode simulators are using. Shut down a simulator before clearing its caches, logs, or temporary files.
+On macOS, the default command runs a read-only scan and exits. On Windows and Linux, use one of the shared commands below.
 
-## Agent CLI for Windows and macOS
+The full scan checks the active Xcode against the public Xcode Releases catalog. Stable builds are compared with stable releases. Betas and release candidates also see newer prereleases. The check needs no Apple sign-in and shows an Apple download link when an update is available.
 
-Use the [headless commands](docs/headless.md) to measure developer caches, review Git worktrees and preview package upgrades. Windows supports these commands. Interactive cleanup is available on macOS.
+## Shared CLI for macOS, Windows and Linux
+
+Use the [headless commands](docs/headless.md) to measure developer caches, review Git worktrees and preview package upgrades. All three platforms support these commands. Scanner-based cleanup and system maintenance are available on macOS.
 
 ```sh
 clean-my-machine review caches --dry-run --ndjson
@@ -24,12 +23,35 @@ clean-my-machine packages inventory --ndjson
 ## Mac commands
 
 ```sh
-bunx clean-my-machine scan
+bunx clean-my-machine scan --json --verbose --root ~/Developer
 bunx clean-my-machine clean --categories dev-cache --dry-run
-bunx clean-my-machine scan --live --root ~/Developer
+bunx clean-my-machine clean --categories dev-cache --yes
+bunx clean-my-machine scan --category git-worktrees --verbose
+bunx clean-my-machine worktree remove /path/to/checkout --dry-run
+bunx clean-my-machine storage ~/Developer --json
+bunx clean-my-machine xcode scan --json
+bunx clean-my-machine uninstall "/Applications/Example.app" --dry-run
+bunx clean-my-machine maintenance --timemachine --dry-run
+bunx clean-my-machine update --yes
 ```
 
+Cleanup requires `--categories` or `--all` and either `--dry-run` to preview or `--yes` to apply. Add `--notify` to get a macOS notification after successful cleanup. Application uninstall takes an exact installed bundle path and requires `--dry-run` or `--yes`.
+
+Add `--authorize` in a local terminal to allow one macOS administrator approval if permissions prevent removing the pnpm store. It applies to that cache only.
+
+`update --yes` upgrades Homebrew formulae (including Node when installed through Homebrew), standalone Bun, and global npm and Bun packages. It exits with a nonzero status if an update fails.
+
 Use `--help` for more commands and options. Cleanup deletes files permanently by default. To keep backups of supported files, run `bunx clean-my-machine config --init` and set `"backupEnabled": true` in `~/.maccleanerrc`.
+
+## Copy-on-write worktrees
+
+From a clean checkout on APFS, create a linked worktree in an existing parent directory on the same volume:
+
+```sh
+clean-my-machine worktree add ../my-agent-worktree --branch agent/task
+```
+
+The new worktree starts at the current commit and clones tracked files. Untracked files such as local environment files and build caches stay in the source checkout. Omit `--branch` to start with a detached HEAD. Repositories with submodules are currently unsupported.
 
 ## Develop
 

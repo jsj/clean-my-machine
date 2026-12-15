@@ -1,10 +1,9 @@
-import select from '@inquirer/select';
 import { execFile } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { formatSize } from '../utils/size.js';
-import { availableBytes, storageRoots } from '../utils/volumes.js';
+import { availableBytes } from '../utils/volumes.js';
 
 const du = promisify(execFile);
 
@@ -37,41 +36,21 @@ async function folderSizes(path: string, dev: number) {
   return { rows, partial: partial || allowed.size > 0 };
 }
 
-export async function browseLargestFolders() {
-  const roots = await storageRoots();
-  while (true) {
-    const rootIndex = await select({
-      message: 'Choose a location to map',
-      choices: [
-        ...roots.map((root, index) => ({ name: `${displayPath(root.label)} · ${displayPath(root.path)}`, value: index })),
-        { name: 'Back to main menu', value: -1 },
-      ],
-    });
-    if (rootIndex === -1) return;
-    const root = roots[rootIndex];
-    const stack = [root.path];
-    const measured = new Map<string, Awaited<ReturnType<typeof folderSizes>>>();
-    while (stack.length) {
-      const path = stack[stack.length - 1];
-      let result = measured.get(path);
-      if (!result) {
-        console.log(`\nMapping ${displayPath(path)}…`);
-        result = await folderSizes(path, root.dev).catch(() => ({ rows: [], partial: true }));
-        measured.set(path, result);
-      }
-      const free = await availableBytes(path).catch(() => undefined);
-      console.log(`${displayPath(root.label)}${free === undefined ? '' : ` · ${formatSize(free)} available`}`);
-      if (result.partial) console.log('Some folder sizes could not be measured.');
-      const next = await select({
-        message: result.rows.length ? 'Largest folders by allocated size' : 'No folders measured here',
-        choices: [
-          ...result.rows.map(row => ({ name: `${formatSize(row.bytes).padStart(10)}  ${displayPath(row.path.slice(path.length + 1))}`, value: row.path })),
-          { name: stack.length > 1 ? 'Up one folder' : 'Back to locations', value: '' },
-        ],
-        pageSize: 12,
-      });
-      if (next) stack.push(next);
-      else stack.pop();
+export async function mapLargestFolders(directory: string, json = false): Promise<void> {
+  const path = resolve(directory);
+  const { dev } = await stat(path);
+  const [result, freeBytes] = await Promise.all([
+    folderSizes(path, dev),
+    availableBytes(path).catch(() => undefined),
+  ]);
+  if (json) {
+    console.log(JSON.stringify({ path, freeBytes, ...result }, null, 2));
+  } else {
+    console.log(`${displayPath(path)}${freeBytes === undefined ? '' : ` · ${formatSize(freeBytes)} available`}`);
+    for (const row of result.rows) {
+      console.log(`${formatSize(row.bytes).padStart(10)}  ${displayPath(row.path)}`);
     }
+    if (result.partial) console.error('Some folder sizes could not be measured.');
   }
+  if (result.partial) process.exitCode = 1;
 }

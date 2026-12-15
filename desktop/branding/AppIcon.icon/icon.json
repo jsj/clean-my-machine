@@ -1,0 +1,37 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill": {
+    "linear-gradient": [
+      "display-p3:0.06400,0.42200,0.35500,1.00000",
+      "display-p3:0.02000,0.17000,0.15200,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "hidden": false,
+      "layers": [
+        {
+          "glass": false,
+          "hidden": false,
+          "image-name": "Storage.svg",
+          "name": "Lower storage layer",
+          "opacity": 1,
+          "position": { "scale": 1, "translation-in-points": [0, 0] }
+        },
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name": "Top.svg",
+          "name": "Storage with sparkle cutout",
+          "opacity": 1,
+          "position": { "scale": 1, "translation-in-points": [0, 0] }
+        }
+      ],
+      "lighting": "individual",
+      "shadow": { "kind": "neutral", "opacity": 0.28 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.18 }
+    }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}

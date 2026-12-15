@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, jsj/win]
   pull_request:
     branches: [main, master]
   release:
@@ -90,8 +90,26 @@ jobs:
           MAC_CLEANER_NO_OPEN=1 MAC_CLEANER_INSTALL_DIR="$RUNNER_TEMP/script-apps" bash docs/install.sh
           check_app "$RUNNER_TEMP/script-apps"
 
+  shared-cli:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test src/headless
+      - run: bun run build
+      - run: node dist/index.mjs --ndjson review worktrees --root .
+
   publish:
-    needs: test
+    needs: [test, shared-cli]
     runs-on: macos-latest
     if: >-
       github.event_name == 'release' ||

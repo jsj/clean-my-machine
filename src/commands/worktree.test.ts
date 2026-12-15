@@ -9,14 +9,16 @@ import select from '@inquirer/select';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runScans } from '../scanners/index.js';
 import { CATEGORIES } from '../types.js';
+import { notifyCleanupComplete } from '../notifications.js';
 import { reviewAgentWorktrees as review } from './worktree.js';
 
 vi.mock('@inquirer/confirm', () => ({ default: vi.fn() }));
 vi.mock('@inquirer/select', () => ({ default: vi.fn() }));
 vi.mock('../scanners/index.js', () => ({ runScans: vi.fn() }));
+vi.mock('../notifications.js', () => ({ notifyCleanupComplete: vi.fn() }));
 
 // Keep Git real. Only the macOS lsof probe needs a stand-in elsewhere.
-const reviewAgentWorktrees = () => process.platform === 'darwin' ? review() : review(async () => [process.cwd()]);
+const reviewAgentWorktrees = (notify = false) => process.platform === 'darwin' ? review(notify) : review(notify, async () => [process.cwd()]);
 let directory: string;
 let source: string;
 let target: string;
@@ -57,6 +59,7 @@ it('removes a confirmed clean linked worktree through Git', async () => {
   expect(confirm).toHaveBeenCalledOnce();
   expect(existsSync(target)).toBe(false);
   expect(git(source, 'worktree', 'list')).not.toContain('target');
+  expect(notifyCleanupComplete).not.toHaveBeenCalled();
 });
 
 it.each(['untracked.txt', '.env', '.gitignore'])('preserves worktrees with local changes to %s', async file => {
@@ -203,4 +206,23 @@ it('preserves a worktree while a Git operation is in progress', async () => {
 
   expect(confirm).not.toHaveBeenCalled();
   expect(existsSync(target)).toBe(true);
+});
+
+it('notifies only after an opted-in worktree removal succeeds', async () => {
+  vi.mocked(notifyCleanupComplete).mockImplementation(() => {
+    expect(existsSync(target)).toBe(false);
+  });
+
+  await reviewAgentWorktrees(true);
+
+  expect(notifyCleanupComplete).toHaveBeenCalledOnce();
+  expect(notifyCleanupComplete).toHaveBeenCalledWith('Removed 1 Git worktree', expect.any(Number));
+});
+
+it('does not notify when an opted-in removal is declined', async () => {
+  vi.mocked(confirm).mockResolvedValue(false);
+  await reviewAgentWorktrees(true);
+
+  expect(existsSync(target)).toBe(true);
+  expect(notifyCleanupComplete).not.toHaveBeenCalled();
 });

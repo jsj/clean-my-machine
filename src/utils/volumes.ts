@@ -44,11 +44,14 @@ export async function measureCleanupVolumes(paths: string[], extraDirectories: s
 }
 
 export async function printFreeSpaceChanges(before: Awaited<ReturnType<typeof measureCleanupVolumes>>) {
+  let singleVolumeChange: number | undefined;
   for (const volume of before) {
     const after = await availableBytes(volume.path).catch(() => undefined);
     if (after === undefined) continue;
     const change = after - volume.bytes;
+    if (before.length === 1) singleVolumeChange = change;
     const delta = change === 0 ? '0 B' : `${change > 0 ? '+' : '-'}${formatSize(Math.abs(change))}`;
     console.log(`Observed free-space change on ${volume.label}: ${delta} (${formatSize(after)} available)`);
   }
+  return singleVolumeChange;
 }

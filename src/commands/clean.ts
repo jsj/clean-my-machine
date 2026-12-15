@@ -41,6 +41,7 @@ function openUrl(url: string): void {
 }
 
 interface CleanCommandOptions extends RepoRequestOptions {
+  authorize?: boolean;
   json?: boolean;
   live?: boolean;
   all?: boolean;
@@ -185,7 +186,7 @@ export async function cleanCommand(options: CleanCommandOptions): Promise<CleanS
   const cleanResults = await cleanSelectedResults(selectedItems.map(({ categoryId, items }) => ({
     ...summary.results.find((r) => r.category.id === categoryId)!, items,
   })), getScanner, {
-    dryRun: options.dryRun, backupDir,
+    dryRun: options.dryRun, backupDir, authorize: options.authorize,
     onProgress: (completed, result) => cleanProgress?.update(completed, `Cleaning ${result.category.name}...`),
   });
 
@@ -228,7 +229,7 @@ async function cleanJsonCommand(options: CleanCommandOptions): Promise<CleanSumm
     if (config.repoPolicyError) throw new Error(config.repoPolicyError);
     const backup = config.backupEnabled && selected.some((r) => getScanner(r.category.id).supportsBackup !== false);
     const backupDir = backup ? (options.dryRun ? `${getBackupDir()}/dry-run` : await ensureBackupDir()) : undefined;
-    result = await cleanSelectedResults(selected, getScanner, { dryRun: options.dryRun, backupDir });
+    result = await cleanSelectedResults(selected, getScanner, { dryRun: options.dryRun, backupDir, authorize: options.authorize });
   } catch (error) { errors.push({ error: error instanceof Error ? error.message : String(error) }); }
   result.totalErrors += errors.length;
   console.log(JSON.stringify({ version: 1, dryRun: !!options.dryRun, sizeBasis: 'estimated-logical-bytes', ...result, errors, warnings, skippedCategories }, null, 2));

@@ -1,3 +1,4 @@
+import { notifyCleanupComplete } from '../notifications.js';
 import checkbox from '@inquirer/checkbox';
 import confirm from '@inquirer/confirm';
 import { execFile } from 'node:child_process';
@@ -98,7 +99,7 @@ export async function xcodeInventory(json: boolean, knownDevices?: Awaited<Retur
   }
 }
 
-export async function reviewSimulatorsFromDefaultCommand() {
+export async function reviewSimulatorsFromDefaultCommand(notify = false) {
   const deviceList = await devices().catch(() => []);
   if (!deviceList.length) {
     console.log('No Xcode simulators found.');
@@ -131,7 +132,7 @@ export async function reviewSimulatorsFromDefaultCommand() {
     message: 'Permanently clear the selected files on this simulator?',
     default: false,
   })) {
-    await simulatorCleanup(udid, { category, confirm: true });
+    await simulatorCleanup(udid, { category, confirm: true, notify });
   }
 }
 
@@ -178,6 +179,7 @@ async function clearContents(path: string, deviceNumber: number) {
 
 export async function simulatorCleanup(udid: string, options: {
   confirm?: boolean;
+  notify?: boolean;
   dryRun?: boolean;
   json?: boolean;
   category?: Category[];
@@ -226,6 +228,10 @@ export async function simulatorCleanup(udid: string, options: {
       await clearContents(path, deviceNumber);
     }
     freeSpaceChangeBytes = await availableBytes(root) - before;
+  }
+
+  if (options.notify && applied && entries.some(entry => entry.bytes > 0)) {
+    notifyCleanupComplete('Simulator cleanup complete', freeSpaceChangeBytes);
   }
 
   if (options.json) {

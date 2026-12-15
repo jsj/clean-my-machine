@@ -76,6 +76,7 @@ interface AppInfo {
 }
 
 interface UninstallCommandOptions {
+  path?: string;
   yes?: boolean;
   dryRun?: boolean;
   noProgress?: boolean;
@@ -98,14 +99,10 @@ const RELATED_PATHS_TEMPLATES = [
   join(homedir(), 'Library', 'Group Containers', '*.{APP_NAME}'),
 ];
 
-export async function uninstallCommand(options: UninstallCommandOptions): Promise<void> {
-  console.log(chalk.cyan('\nScanning installed applications...\n'));
-
-  const apps = await getInstalledApps();
-
+async function selectApps(apps: AppInfo[]): Promise<AppInfo[]> {
   if (apps.length === 0) {
     console.log(chalk.yellow('No applications found.\n'));
-    return;
+    return [];
   }
 
   const choices = apps.map((app) => ({
@@ -122,10 +119,25 @@ export async function uninstallCommand(options: UninstallCommandOptions): Promis
 
   if (selectedApps.length === 0) {
     console.log(chalk.yellow('\nNo applications selected.\n'));
-    return;
+    return [];
   }
 
-  const appsToRemove = apps.filter((a) => selectedApps.includes(a.name));
+  return apps.filter((a) => selectedApps.includes(a.name));
+}
+
+export async function uninstallCommand(options: UninstallCommandOptions): Promise<void> {
+  console.log(chalk.cyan('\nScanning installed applications...\n'));
+
+  const apps = await getInstalledApps();
+
+  const target = options.path === undefined ? undefined : resolve(options.path);
+  const appsToRemove = target === undefined
+    ? await selectApps(apps)
+    : apps.filter(app => app.path === target);
+  if (appsToRemove.length === 0) {
+    if (options.path !== undefined) throw new Error('No installed application matches that bundle path.');
+    return;
+  }
   const totalSize = appsToRemove.reduce((sum, a) => sum + a.totalSize, 0);
   const totalPaths = appsToRemove.reduce((sum, a) => sum + 1 + a.relatedPaths.length, 0);
 

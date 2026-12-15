@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 
-import { supportsMacCommands } from './platform.js';
-import select from '@inquirer/select';
 import { registerHeadlessCommands } from './headless/cli.js';
-import { reviewAgentWorktrees } from './commands/worktree.js';
+import { supportsMacCommands } from './platform.js';
+import { cleanupItemSummary, notifyCleanupComplete } from './notifications.js';
+import { addClonedWorktree, removeAgentWorktree } from './commands/worktree.js';
 import { packageMaintenance } from './commands/packages.js';
-import { browseLargestFolders } from './commands/storage.js';
+import { mapLargestFolders } from './commands/storage.js';
 import { Command, InvalidArgumentError, Option } from 'commander';
-import { ExitPromptError } from '@inquirer/core';
-import { appInstallCommand, cleanCommand, interactiveCommand, listCategories, maintenanceCommand, scanCommand, uninstallCommand } from './commands/index.js';
+import { appInstallCommand, cleanCommand, listCategories, maintenanceCommand, scanCommand, uninstallCommand } from './commands/index.js';
 import { initConfig, configExists, listBackups, cleanOldBackups, restoreBackup, loadConfig, formatSize } from './utils/index.js';
-import { reviewSimulatorsFromDefaultCommand, simulatorCleanup, xcodeInventory } from './commands/xcode.js';
+import { simulatorCleanup, xcodeInventory } from './commands/xcode.js';
 import { formatError, isDebugEnabled } from './utils/errors.js';
 import { CATEGORIES, type CategoryId, type Ecosystem } from './types.js';
 import pkg from '../package.json' with { type: 'json' };
@@ -37,21 +36,12 @@ function parseEcosystems(value: string): Ecosystem[] {
   });
 }
 
-/**
- * Terminates the CLI on an unrecoverable error: a cancelled prompt is a normal
- * exit, anything else is reported with a non-zero status (full stack with
- * MAC_CLEANER_DEBUG=1) instead of surfacing as an unhandled rejection.
- */
-function handleFatalError(error: unknown): never {
-  if (error instanceof ExitPromptError) {
-    console.log('\n');
-    process.exit(0);
-  }
-
-  if (process.argv.includes('--ndjson') || process.argv.includes('--json')) {
+function handleFatalError(error: unknown): void {
+  if (process.argv.includes('--json') || process.argv.includes('--ndjson')) {
     const record = { schemaVersion: 1, type: 'error', error: { message: formatError(error) } };
-    console.log(JSON.stringify(record));
-    process.exit(1);
+    process.stdout.write(JSON.stringify(record) + '\n', () => process.exit(1));
+    process.exitCode = 1;
+    return;
   }
   console.error(`\nError: ${formatError(error)}`);
   if (isDebugEnabled() && error instanceof Error && error.stack) {
@@ -97,8 +87,7 @@ setupErrorHandlers();
 setupGracefulShutdown();
 
 const program = new Command().enablePositionalOptions();
-const machineOutput = process.argv.includes('--ndjson') || process.argv.includes('--json');
-if (machineOutput) {
+if (process.argv.includes('--json') || process.argv.includes('--ndjson')) {
   program.configureOutput({ writeErr: () => {} });
   program.exitOverride(error => {
     if (error.exitCode === 0) process.exit(0);
@@ -108,128 +97,113 @@ if (machineOutput) {
 
 program
   .name(pkg.name)
-  .description('Developer cleanup and package review for Mac and Windows')
+  .description('Developer cleanup and package review for macOS, Windows and Linux')
   .version(pkg.version)
   .option('--json', 'Machine-readable JSON output')
   .option('--ndjson', 'Machine-readable newline-delimited JSON output')
   .option('--root <path>', 'Repository root override (repeatable)', appendOption)
   .option('--include <ecosystems>', 'Add ecosystems (node,rust,go)', parseEcosystems)
   .option('--exclude <pattern>', 'Keep matching repository paths (repeatable)', appendOption)
-  .option('--live', 'Review discovery live with sorting, search and paging')
-  .option('-r, --risky', 'Include risky categories (downloads, iOS backups, etc)')
-  .option('-f, --file-picker', 'Force file picker for ALL categories')
-  .option('-A, --absolute-paths', 'Show absolute paths instead of truncated notations')
-  .option('-d, --dry-run', 'Show what would be deleted without deleting anything')
-  .option('--no-progress', 'Disable progress bar')
-  .action(action(async (options) => {
-    const scanForCleanup = async () => {
-      const config = await loadConfig();
-      await interactiveCommand({
-        live: options.live ?? program.opts().live,
-        roots: [...(program.opts().root ?? []), ...(options.root ?? [])],
-        includeEcosystems: [...(program.opts().include ?? []), ...(options.include ?? [])],
-        excludePaths: [...(program.opts().exclude ?? []), ...(options.exclude ?? [])],
-        includeRisky: options.risky,
-        filePicker: options.filePicker ?? config.filePicker,
-        absolutePaths: options.absolutePaths,
-        dryRun: options.dryRun ?? program.opts().dryRun,
-        noProgress: !options.progress,
-      });
-    };
-    if (process.argv.length !== 2 || !process.stdin.isTTY || !process.stdout.isTTY) {
-      await scanForCleanup();
-      return;
-    }
-
-    while (true) {
-      const task = await select({
-        message: 'Clean My Machine',
-        choices: [
-          { name: 'Scan for cleanup and review package updates', value: 'clean' },
-          { name: 'Review agent worktrees', value: 'worktrees' },
-          { name: 'Map largest folders', value: 'storage' },
-          { name: 'Review Xcode simulator storage', value: 'xcode' },
-          { name: 'Exit', value: 'exit' },
-        ],
-      });
-      if (task === 'exit') return;
-      if (task === 'clean') {
-        await scanForCleanup();
-        await packageMaintenance();
-      } else if (task === 'worktrees') {
-        await reviewAgentWorktrees();
-      } else if (task === 'storage') {
-        await browseLargestFolders();
-      } else {
-        await reviewSimulatorsFromDefaultCommand();
-      }
-    }
-  }));
+  .option('--notify', 'Show a macOS notification after successful cleanup')
+  .addOption(new Option('--live').hideHelp())
+  .option('-d, --dry-run', 'Preview changes')
+  .option('--no-progress', 'Disable progress bar');
 
 program
-  .command('scan')
-  .description('Scan for cleanable files without deleting anything')
+  .command('scan', { isDefault: true })
+  .description('Scan for cleanable files (default, read-only)')
   .option('--root <path>', 'Repository root override (repeatable)', appendOption)
   .option('--include <ecosystems>', 'Add ecosystems (node,rust,go)', parseEcosystems)
   .option('--exclude <pattern>', 'Keep matching repository paths (repeatable)', appendOption)
-  .option('--live', 'Live read-only review (interactive terminal only)')
+  .addOption(new Option('--live').hideHelp())
   .option('-c, --category <id>', 'Scan a single category', parseCategoryId)
   .option('-v, --verbose', 'Show the largest items in each category')
   .option('--json', 'Output results as JSON (for scripts and integrations)')
   .option('--no-progress', 'Disable progress bar')
   .action(action(async (options) => {
+    if (options.live || program.opts().live) throw new Error('--live has been removed. Use scan --verbose for a detailed report.');
     await scanCommand({
-      live: options.live ?? program.opts().live,
       roots: [...(program.opts().root ?? []), ...(options.root ?? [])],
       includeEcosystems: [...(program.opts().include ?? []), ...(options.include ?? [])],
       excludePaths: [...(program.opts().exclude ?? []), ...(options.exclude ?? [])],
       category: options.category,
       verbose: options.verbose,
       json: options.json,
-      noProgress: !options.progress,
+      noProgress: !options.progress || !program.opts().progress,
     });
   }));
 
 program
   .command('clean')
-  .description('Clean cleanable files (non-interactive with --all or --categories)')
+  .description('Clean explicitly selected categories')
   .option('--root <path>', 'Repository root override (repeatable)', appendOption)
   .option('--include <ecosystems>', 'Add ecosystems (node,rust,go)', parseEcosystems)
   .option('--exclude <pattern>', 'Keep matching repository paths (repeatable)', appendOption)
   .option('--json', 'Output one JSON result; requires --all/--categories and --yes for actual cleanup')
   .option('-a, --all', 'Clean all non-risky categories without selection')
   .option('-c, --categories <ids>', 'Comma-separated category ids to clean (e.g. trash,browser-cache)', parseCategoryIdList)
-  .option('-y, --yes', 'Skip confirmation prompt')
+  .option('-y, --yes', 'Authorize changes')
   .option('-d, --dry-run', 'Show what would be cleaned without deleting')
+  .option('--authorize', 'Request local administrator approval if pnpm store removal fails')
   .option('--unsafe', 'Include risky categories (downloads, iOS backups, etc)')
   .option('--no-progress', 'Disable progress bar')
   .action(action(async (options) => {
-    await cleanCommand({
+    const dryRun = options.dryRun ?? program.opts().dryRun;
+    const live = options.live ?? program.opts().live;
+    if (!options.json) {
+      if (live) throw new Error('--live has been removed. Use scan --verbose for a detailed report.');
+      if (!options.all && !options.categories?.length) throw new Error('Specify --all or --categories to select what to clean.');
+      if (!dryRun && !options.yes) throw new Error('Use --dry-run to preview cleanup or pass --yes to apply it.');
+    }
+    if (options.authorize && !dryRun && !process.stdin.isTTY) {
+      throw new Error('--authorize requires a local terminal for administrator approval.');
+    }
+    const result = await cleanCommand({
+      authorize: options.authorize,
       json: options.json,
-      live: options.live ?? program.opts().live,
+      live,
       roots: [...(program.opts().root ?? []), ...(options.root ?? [])],
       includeEcosystems: [...(program.opts().include ?? []), ...(options.include ?? [])],
       excludePaths: [...(program.opts().exclude ?? []), ...(options.exclude ?? [])],
       all: options.all,
       categories: options.categories,
       yes: options.yes,
-      dryRun: options.dryRun ?? program.opts().dryRun,
+      dryRun,
       unsafe: options.unsafe,
-      noProgress: !options.progress,
+      noProgress: !options.progress || !program.opts().progress,
     });
+    if (program.opts().notify && !dryRun && result?.totalCleanedItems && result.totalErrors === 0 && !process.exitCode) {
+      notifyCleanupComplete(cleanupItemSummary(result.totalCleanedItems));
+    }
+  }));
+
+program
+  .command('update')
+  .description('Upgrade Homebrew formulae, standalone Bun, and global npm and Bun packages')
+  .option('-y, --yes', 'Authorize package updates')
+  .action(action(async (options) => {
+    if (!options.yes) {
+      throw new Error('Pass --yes to authorize package updates.');
+    }
+    if (program.opts().dryRun) throw new Error('Package updates do not support --dry-run.');
+    await packageMaintenance();
   }));
 
 program
   .command('uninstall')
-  .description('Uninstall applications and their related files')
-  .option('-y, --yes', 'Skip confirmation prompts')
+  .description('Uninstall one application and its related files')
+  .argument('<path>', 'Exact installed application bundle path')
+  .option('-y, --yes', 'Authorize changes')
   .option('-d, --dry-run', 'Show what would be uninstalled without actually uninstalling')
   .option('--no-progress', 'Disable progress bar')
-  .action(action(async (options) => {
+  .action(action(async (path, options) => {
+    const dryRun = options.dryRun ?? program.opts().dryRun;
+    if (!dryRun && !options.yes) throw new Error('Use --dry-run to preview uninstall or pass --yes to apply it.');
     await uninstallCommand({
+      path,
       yes: options.yes,
-      dryRun: options.dryRun ?? program.opts().dryRun,
-      noProgress: !options.progress,
+      dryRun,
+      noProgress: !options.progress || !program.opts().progress,
     });
   }));
 
@@ -239,17 +213,46 @@ program
   .option('--dns', 'Flush DNS cache')
   .option('--purgeable', 'Free purgeable space')
   .option('--timemachine', 'Delete Time Machine local snapshots')
-  .option('-y, --yes', 'Skip confirmation prompts')
+  .option('-y, --yes', 'Authorize changes')
   .option('-d, --dry-run', 'Show what would be done without changing anything')
   .action(action(async (options) => {
+    const dryRun = options.dryRun ?? program.opts().dryRun;
+    if ((options.dns || options.purgeable || options.timemachine) && !dryRun && !options.yes) {
+      throw new Error('Use --dry-run to preview maintenance or pass --yes to apply it.');
+    }
     await maintenanceCommand({
       dns: options.dns,
       purgeable: options.purgeable,
       timemachine: options.timemachine,
       yes: options.yes,
-      dryRun: options.dryRun ?? program.opts().dryRun,
+      dryRun,
     });
   }));
+
+const worktree = program.command('worktree').description('Manage Git worktrees');
+
+worktree.command('add')
+  .description('Clone the current commit into a linked worktree on the same APFS volume')
+  .argument('<path>', 'Path for the new worktree')
+  .option('-b, --branch <name>', 'Create a branch in the new worktree')
+  .action(action(async (path, options) => addClonedWorktree(path, options.branch)));
+
+worktree.command('remove')
+  .description('Preview or remove an eligible older linked worktree')
+  .argument('<path>', 'Path from the git-worktrees scan')
+  .option('-y, --yes', 'Authorize removal')
+  .option('-d, --dry-run', 'Preview removal')
+  .action(action(async (path, options) => {
+    const dryRun = options.dryRun ?? program.opts().dryRun;
+    if (!dryRun && !options.yes) throw new Error('Use --dry-run to preview removal or pass --yes to apply it.');
+    await removeAgentWorktree(path, !dryRun, program.opts().notify);
+  }));
+
+program.command('storage')
+  .description('List the largest immediate folders by allocated size on one filesystem')
+  .argument('<path>', 'Directory to measure')
+  .option('--json', 'Output JSON')
+  .action(action(async (path, options) => mapLargestFolders(path, options.json)));
 
 const xcode = program.command('xcode').description('Inspect Xcode simulator storage and host swap');
 
@@ -266,7 +269,7 @@ xcode.command('clean')
   .option('--dry-run', 'Preview cleanup')
   .option('--json', 'Output JSON')
   .action(action(async (udid, options) => simulatorCleanup(udid, {
-    ...options, dryRun: options.dryRun ?? program.opts().dryRun,
+    ...options, dryRun: options.dryRun ?? program.opts().dryRun, notify: program.opts().notify,
   })));
 
 const app = program
@@ -367,30 +370,18 @@ program
 
 registerHeadlessCommands(program);
 program.hook('preAction', (_parent, command) => {
-  const name = command.name();
   const parent = command.parent?.name();
-  const outputOptions = command.optsWithGlobals();
-  if (outputOptions.json && outputOptions.ndjson) throw new Error('Choose either --json or --ndjson.');
-  if (process.platform === 'linux') throw new Error('Linux support is deferred until it can be tested.');
-  if (!supportsMacCommands && parent !== 'packages' && parent !== 'review') {
-    throw new Error('Windows supports packages inventory/upgrade/runtimes and review caches/worktrees. Run --help for usage.');
+  const shared = parent === 'packages' || parent === 'review';
+  const options = command.optsWithGlobals();
+  if (options.json && options.ndjson) throw new Error('Choose either --json or --ndjson.');
+  if (shared) return;
+  if (!supportsMacCommands) {
+    throw new Error('Use packages inventory, packages upgrade, review caches or review worktrees on this platform.');
   }
-  const agentCommand = parent === 'review' || parent === 'packages';
-  if (!agentCommand && outputOptions.ndjson) throw new Error('Use --ndjson with packages or review.');
-  if (!agentCommand && outputOptions.json) {
-    if (!['scan', 'clean'].includes(name)) throw new Error('This command does not support JSON output.');
+  if (options.ndjson) throw new Error('Use --ndjson with packages or review.');
+  if (options.json) {
+    if (!command.options.some(option => option.long === '--json')) throw new Error('This command does not support JSON output.');
     command.setOptionValue('json', true);
-  }
-  if (machineOutput || !process.stdin.isTTY || !process.stdout.isTTY) {
-    const options = command.opts();
-    if (name === pkg.name) throw new Error('Headless mode requires an explicit command. Use scan --json, or on Windows packages inventory --ndjson.');
-    if (outputOptions.live && !(name === 'clean' && outputOptions.json)) throw new Error('--live requires an interactive terminal. Use --json or --ndjson.');
-    if (name === 'uninstall') throw new Error('Headless uninstall is unavailable; use an interactive terminal.');
-    if (name === 'clean' && parent !== 'xcode' && (!(options.all || options.categories?.length) || (!options.dryRun && !program.opts().dryRun && !options.yes))) {
-      throw new Error('Headless clean requires --all or --categories, and --yes for writes; use --dry-run to preview.');
-    }
-    if (name === 'maintenance' && !(options.dns || options.purgeable || options.timemachine)) throw new Error('Select explicit maintenance tasks.');
-    if (name === 'maintenance' && !options.yes && !options.dryRun && !program.opts().dryRun) throw new Error('Headless maintenance requires --yes or --dry-run.');
   }
 });
 program.parseAsync().catch(handleFatalError);

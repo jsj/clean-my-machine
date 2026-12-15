@@ -2,8 +2,8 @@
 
     python3 scripts/make-icons.py
 
-Requires Pillow. The mark is a pair of sparkles drawn from an astroid curve,
-on a light macOS-style squircle. Outputs:
+Requires Pillow and Icon Composer’s ictool. Set ICTOOL to override the selected Xcode.
+The app icon comes from branding/AppIcon.icon. Outputs:
   build/icon.png                1024x1024 app icon (electron-builder turns it into .icns)
   assets/trayTemplate.png       18x18 outlined menu bar icon (template image)
   assets/trayTemplate@2x.png    36x36 retina variant
@@ -14,26 +14,17 @@ on a light macOS-style squircle. Outputs:
 """
 
 import math
+import os
+import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 
 MINT_TOP = (52, 211, 153, 255)
 MINT_BOTTOM = (16, 160, 120, 255)
-BG_TOP = (255, 255, 255, 255)
-BG_BOTTOM = (236, 239, 243, 255)
-
-
-def squircle(size: float, n: float = 5.0, steps: int = 720) -> list[tuple[float, float]]:
-    r = size / 2
-    pts = []
-    for i in range(steps):
-        t = 2 * math.pi * i / steps
-        c, s = math.cos(t), math.sin(t)
-        pts.append((r + r * math.copysign(abs(c) ** (2 / n), c), r + r * math.copysign(abs(s) ** (2 / n), s)))
-    return pts
 
 
 def sparkle(cx: float, cy: float, r: float, e: float = 2.6, steps: int = 400) -> list[tuple[float, float]]:
@@ -64,26 +55,33 @@ def draw_mark(
     draw.polygon(sparkle(cx + 215 * u, cy - 215 * u, small * u, e), fill=255)
 
 
-def make_app_icon(size: int = 1024, supersample: int = 4) -> Image.Image:
-    w = size * supersample
-    body = int(824 / 1024 * w)
-    off = (w - body) // 2
-    out = Image.new("RGBA", (w, w), (0, 0, 0, 0))
-
-    shadow = Image.new("L", (w, w), 0)
-    ImageDraw.Draw(shadow).polygon([(x + off, y + off + w * 0.014) for x, y in squircle(body)], fill=45)
-    shadow = shadow.filter(ImageFilter.GaussianBlur(w * 0.018))
-    out.paste((0, 0, 0, 255), (0, 0), shadow)
-
-    body_mask = Image.new("L", (w, w), 0)
-    ImageDraw.Draw(body_mask).polygon([(x + off, y + off) for x, y in squircle(body)], fill=255)
-    out.paste(vertical_gradient(w, w, BG_TOP, BG_BOTTOM), (0, 0), body_mask)
-
-    mark_mask = Image.new("L", (w, w), 0)
-    draw_mark(ImageDraw.Draw(mark_mask), body, w / 2, w / 2)
-    out.paste(vertical_gradient(w, w, MINT_TOP, MINT_BOTTOM), (0, 0), mark_mask)
-
-    return out.resize((size, size), Image.LANCZOS)
+def make_app_icon(size: int = 1024) -> Image.Image:
+    tool = os.environ.get("ICTOOL") or subprocess.check_output(
+        ["xcrun", "--find", "ictool"], text=True
+    ).strip()
+    with TemporaryDirectory() as staging:
+        export = Path(staging) / "AppIcon.png"
+        subprocess.run(
+            [
+                tool, str(ROOT / "branding" / "AppIcon.icon"),
+                "--export-image", "--output-file", str(export),
+                "--platform", "macOS", "--rendition", "Default",
+                "--width", str(size), "--height", str(size),
+                "--scale", "1", "--design-generation", "27",
+            ],
+            check=True,
+        )
+        # Keep the transparent inset expected by the desktop icon canvas.
+        inset_size = round(size * 824 / 1024)
+        inset = (size - inset_size) // 2
+        with Image.open(export) as rendered:
+            profile = rendered.info.get("icc_profile")
+            artwork = rendered.convert("RGBA").resize((inset_size, inset_size), Image.LANCZOS)
+        icon = Image.new("RGBA", (size, size))
+        icon.alpha_composite(artwork, (inset, inset))
+        if profile:
+            icon.info["icc_profile"] = profile
+        return icon
 
 
 def outline_mark(points: float, scale: int, stroke_pt: float = 1.6, supersample: int = 8) -> Image.Image:

@@ -14,7 +14,7 @@ function cli(args: string[]) {
   // An isolated os.homedir mock avoids reading the user's config in this subprocess.
   const source = `import { mock } from 'bun:test'; import * as os from 'os'; mock.module('os', () => ({ ...os, homedir: () => ${JSON.stringify(home)} })); mock.module(${JSON.stringify(resolve('src/platform.ts'))}, () => ({ supportsMacCommands: true })); process.argv = ['bun', 'mac-cleaner', ...${JSON.stringify(args)}]; await import(${JSON.stringify(resolve('src/index.ts'))});`;
   const harness = join(home, 'invoke.ts'); writeFileSync(harness, source);
-  const result = spawnSync('bun', [harness], { encoding: 'utf8' });
+  const result = spawnSync('bun', [harness], { encoding: 'utf8', timeout: 15000 });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: () => { if (!result.stdout) throw new Error(result.stderr); return JSON.parse(result.stdout); } };
 }
 it('keeps scan summary keys, emits metadata and honors roots before a subcommand', () => {
@@ -45,4 +45,34 @@ it('simulates configured backup without creating a session directory', async () 
   expect(result.json()).toMatchObject({ totalFreedSpace: 0, totalBackedUpSize: 0, totalCleanedItems: 0, wouldBackUpSize: 4 });
   await expect(readFile(join(home, '.mac-cleaner-cli'))).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await readFile(join(root, 'target/file'), 'utf8')).toBe('data');
+});
+
+it('runs the default command as a read-only scan', async () => {
+  await writeFile(join(home, '.maccleanerrc'), JSON.stringify({ defaultCategories: ['rust-artifacts'], extraPaths: { projects: [root] } }));
+  const result = cli([]);
+  expect(result.status, result.stderr + result.stdout).toBe(0);
+  expect(result.stdout).toContain('Scan Results');
+  expect(result.stdout).toContain('1 items');
+  expect(await readFile(join(root, 'target/file'), 'utf8')).toBe('data');
+});
+
+it.each([
+  [['scan', '--live'], '--live has been removed'],
+  [['clean'], 'Specify --all or --categories'],
+  [['clean', '--all'], 'Use --dry-run to preview cleanup'],
+  [['uninstall'], "missing required argument 'path'"],
+  [['uninstall', '/Applications/Example.app'], 'Use --dry-run to preview uninstall'],
+  [['maintenance', '--timemachine'], 'Use --dry-run to preview maintenance'],
+  [['update'], 'Pass --yes to authorize package updates'],
+])('exits with an actionable error for %j', (args, message) => {
+  const result = cli(args);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(message);
+});
+
+it('previews DNS and purgeable-space maintenance', () => {
+  const result = cli(['maintenance', '--dns', '--purgeable', '--dry-run']);
+  expect(result.status, result.stderr + result.stdout).toBe(0);
+  expect(result.stderr).toContain('[DRY RUN] Would flush DNS cache');
+  expect(result.stderr).toContain('[DRY RUN] Would free purgeable space');
 });

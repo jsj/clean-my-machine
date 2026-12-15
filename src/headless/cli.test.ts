@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { directoryBytes, reviewWorktrees } from './review.js';
+import { cacheFindings, directoryBytes, reviewWorktrees } from './review.js';
 
 function cli(args: string[]) {
   return spawnSync('bun', ['src/index.ts', ...args], { input: '', encoding: 'utf8', timeout: 20_000, windowsHide: true });
@@ -29,8 +29,8 @@ describe('headless CLI', () => {
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stdout).type).toBe('error');
   });
-  it.skipIf(process.platform === 'linux')('reviews worktrees as parseable NDJSON with stdin closed', () => {
-    const result = cli(['review', 'worktrees', '--root', process.cwd(), '--ndjson']);
+  it('reviews worktrees as parseable NDJSON with stdin closed', () => {
+    const result = cli(['--ndjson', 'review', 'worktrees', '--root', process.cwd()]);
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
     const records = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
@@ -41,6 +41,22 @@ describe('headless CLI', () => {
   });
 });
 describe('read-only cache measurement', () => {
+  it.runIf(process.platform === 'linux')('reviews the cache under XDG_CACHE_HOME', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cmm-xdg-'));
+    try {
+      const pip = join(root, 'pip');
+      await mkdir(pip);
+      await writeFile(join(pip, 'fixture'), 'abc');
+      vi.stubEnv('XDG_CACHE_HOME', root);
+      expect(await cacheFindings()).toContainEqual({
+        category: 'dev-cache', name: 'pip', path: pip, bytes: 3, readOnly: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('counts files without changing them', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cmm-test-'));
     try {

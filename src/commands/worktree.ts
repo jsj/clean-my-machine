@@ -1,11 +1,12 @@
 import confirm from '@inquirer/confirm';
 import select from '@inquirer/select';
 import { execFile } from 'node:child_process';
-import { readdir, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { promisify } from 'node:util';
+import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { promisify, TextDecoder } from 'node:util';
 import { runScans } from '../scanners/index.js';
 import { formatSize, sanitizeDisplayName } from '../utils/index.js';
+import { notifyCleanupComplete } from '../notifications.js';
 import { measureCleanupVolumes, printFreeSpaceChanges } from '../utils/volumes.js';
 
 function run(cwd: string, executable: string, ...args: string[]): Promise<Buffer> {
@@ -19,6 +20,93 @@ function run(cwd: string, executable: string, ...args: string[]): Promise<Buffer
 
 function git(cwd: string, ...args: string[]): Promise<Buffer> {
   return run(cwd, 'git', ...args);
+}
+
+export async function addClonedWorktree(path: string, branch?: string): Promise<void> {
+  if (process.platform !== 'darwin') {
+    throw new Error('Copy-on-write worktrees require macOS and a shared APFS volume.');
+  }
+
+  const source = await realpath((await git(process.cwd(), 'rev-parse', '--show-toplevel')).toString().replace(/\n$/, ''));
+  const requestedPath = resolve(path);
+  const target = join(await realpath(dirname(requestedPath)), basename(requestedPath));
+  const fromSource = relative(source, target);
+  if (!fromSource || (!isAbsolute(fromSource) && fromSource !== '..' && !fromSource.startsWith('..' + sep))) {
+    throw new Error('Choose a worktree path outside the source checkout.');
+  }
+  const [sourceStat, parentStat, volumes] = await Promise.all([
+    stat(source), stat(dirname(target)), run(source, '/bin/df', '-P', source),
+  ]);
+  const device = volumes.toString().split('\n')[1]?.trim().split(/\s+/)[0];
+  if (sourceStat.dev !== parentStat.dev || !device?.startsWith('/dev/')) {
+    throw new Error('Choose a destination on the same APFS volume as the source checkout.');
+  }
+  const info = await run(source, '/usr/sbin/diskutil', 'info', '-plist', device);
+  if (!/<key>FilesystemType<\/key>\s*<string>apfs<\/string>/.test(info.toString())) {
+    throw new Error('Copy-on-write worktrees require an APFS volume.');
+  }
+  if (branch) await git(source, 'check-ref-format', '--branch', branch);
+
+  const commit = (await git(source, 'rev-parse', 'HEAD')).toString().trim();
+  const status = await git(source, 'status', '--porcelain=v1', '--untracked-files=no');
+  if (status.length) throw new Error('Commit or stash tracked changes in the source checkout first.');
+
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const tree = decoder.decode(await git(source, 'ls-tree', '-rz', commit));
+  const entries = tree.split('\0').filter(Boolean).map(entry => {
+    const tab = entry.indexOf('\t');
+    return { mode: entry.slice(0, 6), path: entry.slice(tab + 1) };
+  });
+  if (entries.some(entry => !['100644', '100755', '120000'].includes(entry.mode))) {
+    throw new Error('Copy-on-write worktrees currently require a checkout without submodules.');
+  }
+
+  // Reserve a new directory so rollback cannot remove a pre-existing checkout.
+  await mkdir(target);
+  try {
+    await git(source, 'worktree', 'add', '--detach', '--no-checkout', '--', target, commit);
+  } catch (error) {
+    await rmdir(target).catch(() => {});
+    throw error;
+  }
+
+  try {
+    const filesByDirectory = new Map<string, string[]>();
+    for (const entry of entries) {
+      const directory = dirname(entry.path);
+      const files = filesByDirectory.get(directory) ?? [];
+      files.push(join(source, entry.path));
+      filesByDirectory.set(directory, files);
+    }
+    const directories = [...filesByDirectory];
+    // Wait for each batch before rolling back so copies cannot outlive cleanup.
+    for (let offset = 0; offset < directories.length; offset += 16) {
+      const copies = await Promise.allSettled(directories.slice(offset, offset + 16).map(async ([directory, files]) => {
+        const destination = join(target, directory);
+        await mkdir(destination, { recursive: true });
+        for (let start = 0; start < files.length; start += 64) {
+          await run(source, '/bin/cp', '-cPp', ...files.slice(start, start + 64), destination);
+        }
+      }));
+      const failure = copies.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
+    }
+
+    // Refresh against the committed tree so edits or a sparse source cannot silently
+    // produce a new checkout with different contents.
+    await git(target, 'read-tree', commit);
+    await git(target, 'update-index', '--really-refresh');
+    if (branch) await git(target, 'switch', '-c', branch);
+  } catch (error) {
+    try {
+      await git(source, 'worktree', 'remove', '--force', '--', target);
+    } catch {
+      throw new Error(`Could not create or remove the incomplete worktree at ${target}.`, { cause: error });
+    }
+    throw new Error(`Could not finish the copy-on-write worktree: ${error instanceof Error ? error.message : error}`, { cause: error });
+  }
+
+  console.log(`Created copy-on-write worktree at ${target}`);
 }
 
 const readProcessList = promisify(execFile);
@@ -105,7 +193,7 @@ async function removableWorktree(path: string, directories: string[] | null) {
   return { target, commonDir, commit, device: identity.dev, inode: identity.ino };
 }
 
-export async function reviewAgentWorktrees(readDirectories = processDirectories): Promise<void> {
+export async function reviewAgentWorktrees(notify = false, readDirectories = processDirectories): Promise<void> {
   console.log('Looking for older and orphaned worktrees…');
   const { results } = await runScans(['git-worktrees']);
   const result = results[0];
@@ -143,16 +231,43 @@ export async function reviewAgentWorktrees(readDirectories = processDirectories)
   try {
     if (!await confirm({ message: `Remove ${sanitizeDisplayName(reviewed.target)}?`, default: false })) return;
 
-    const volumesBefore = await measureCleanupVolumes([reviewed.target]);
-    const current = await removableWorktree(path, await readDirectories());
-    if (current.target !== reviewed.target || current.commonDir !== reviewed.commonDir
-        || current.commit !== reviewed.commit || current.device !== reviewed.device || current.inode !== reviewed.inode) {
-      throw new Error('The worktree changed during review. Scan again before removing it.');
-    }
-    await git(dirname(current.target), `--git-dir=${current.commonDir}`, 'worktree', 'remove', '--', current.target);
-    console.log(`Removed ${sanitizeDisplayName(current.target)}.`);
-    await printFreeSpaceChanges(volumesBefore);
+    await removeReviewedWorktree(path, reviewed, notify, readDirectories);
   } catch (error) {
     console.log(error instanceof Error ? error.message : String(error));
   }
+}
+
+
+export async function removeAgentWorktree(path: string, apply: boolean, notify = false): Promise<void> {
+  const { results } = await runScans(['git-worktrees']);
+  const result = results[0];
+  if (result?.error) throw new Error(result.error);
+  const candidate = await realpath(path);
+  if (!result?.items.some(item => item.path === candidate)) {
+    throw new Error('Select an eligible checkout from scan --category git-worktrees --verbose.');
+  }
+  const reviewed = await removableWorktree(candidate, await processDirectories());
+  if (!apply) {
+    console.log(`[DRY RUN] Would remove ${sanitizeDisplayName(reviewed.target)}.`);
+    return;
+  }
+  await removeReviewedWorktree(candidate, reviewed, notify);
+}
+
+async function removeReviewedWorktree(
+  path: string,
+  reviewed: Awaited<ReturnType<typeof removableWorktree>>,
+  notify: boolean,
+  readDirectories = processDirectories,
+): Promise<void> {
+  const volumesBefore = await measureCleanupVolumes([reviewed.target]);
+  const current = await removableWorktree(path, await readDirectories());
+  if (current.target !== reviewed.target || current.commonDir !== reviewed.commonDir
+      || current.commit !== reviewed.commit || current.device !== reviewed.device || current.inode !== reviewed.inode) {
+    throw new Error('The worktree changed during review. Scan again before removing it.');
+  }
+  await git(dirname(current.target), `--git-dir=${current.commonDir}`, 'worktree', 'remove', '--', current.target);
+  console.log(`Removed ${sanitizeDisplayName(current.target)}.`);
+  const freeSpaceChange = await printFreeSpaceChanges(volumesBefore);
+  if (notify) notifyCleanupComplete('Removed 1 Git worktree', freeSpaceChange);
 }

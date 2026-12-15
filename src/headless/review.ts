@@ -1,6 +1,6 @@
 import { lstat, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const exec = promisify(execFile);
@@ -17,10 +17,19 @@ export async function directoryBytes(path: string): Promise<number> {
 export async function cacheFindings() {
   const home = homedir();
   const local = process.env.LOCALAPPDATA;
+  const xdgCache = process.env.XDG_CACHE_HOME;
+  const linuxCache = xdgCache && isAbsolute(xdgCache) ? xdgCache : join(home, '.cache');
   const paths = process.platform === 'darwin' ? [
     ['npm', join(home, '.npm', '_cacache')], ['yarn', join(home, 'Library', 'Caches', 'Yarn')],
     ['pip', join(home, 'Library', 'Caches', 'pip')], ['bun', join(home, '.bun', 'install', 'cache')],
     ['gradle', join(home, '.gradle', 'caches')],
+  ] : process.platform === 'linux' ? [
+    ['npm', join(home, '.npm', '_cacache')],
+    ['yarn', join(linuxCache, 'yarn')],
+    ['pip', join(linuxCache, 'pip')],
+    ['bun', join(process.env.BUN_INSTALL || join(home, '.bun'), 'install', 'cache')],
+    ['gradle', join(process.env.GRADLE_USER_HOME || join(home, '.gradle'), 'caches')],
+    ['nuget', join(process.env.XDG_DATA_HOME && isAbsolute(process.env.XDG_DATA_HOME) ? process.env.XDG_DATA_HOME : join(home, '.local', 'share'), 'NuGet', 'http-cache')],
   ] : [
     ...(local ? [['npm', join(local, 'npm-cache', '_cacache')], ['pip', join(local, 'pip', 'Cache')], ['yarn', join(local, 'Yarn', 'Cache')]] : []),
     ['bun', join(process.env.BUN_INSTALL ?? join(home, '.bun'), 'install', 'cache')],

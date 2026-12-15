@@ -12,11 +12,11 @@ export function emitRecords(kind: string, records: unknown[], options: OutputOpt
 }
 const append = (value: string, previous: string[] = []) => [...previous, value];
 const output = (command: Command) => command.option('--json', 'Output a JSON document').option('--ndjson', 'Output typed newline-delimited JSON records');
-function supportedPlatform() { if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Linux support is deferred until it can be tested.'); }
+function supportedPlatform() { if (!['darwin', 'win32', 'linux'].includes(process.platform)) throw new Error('This command supports macOS, Windows and Linux.'); }
 
 export function registerHeadlessCommands(program: Command) {
   const emit = (kind: string, records: unknown[], options: OutputOptions, extra = {}) =>
-    emitRecords(kind, records, { ...program.opts(), ...options }, extra);
+    emitRecords(kind, records, { json: options.json ?? program.opts().json, ndjson: options.ndjson ?? program.opts().ndjson }, extra);
   const packages = program.command('packages').description('Headless package inventory and explicit selected upgrades');
   output(packages.command('inventory')).action(async options => {
     supportedPlatform();

@@ -1,8 +1,6 @@
-import checkbox from '@inquirer/checkbox';
-import confirm from '@inquirer/confirm';
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, stat } from 'node:fs/promises';
+import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -44,7 +42,9 @@ interface PackageTask {
 function runPackageTask(task: PackageTask) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(task.executable, task.args, {
-      cwd: homedir(), stdio: 'inherit', env: task.env,
+      cwd: homedir(),
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: { ...(task.env ?? process.env), NONINTERACTIVE: '1' },
     });
     child.once('error', reject);
     child.once('close', (code, signal) => {
@@ -63,13 +63,10 @@ export async function packageMaintenance() {
   const tasks: Record<string, PackageTask> = {};
   if (brew) {
     tasks.upgrade = {
-      label: 'Upgrade Homebrew packages (brew upgrade)',
-      executable: brew, args: ['upgrade'],
+      label: 'Upgrade Homebrew formulae (brew upgrade --formula)',
+      executable: brew,
+      args: ['upgrade', '--formula'],
       env: { ...process.env, HOMEBREW_NO_INSTALL_CLEANUP: '1' },
-    };
-    tasks.cleanup = {
-      label: 'Remove old Homebrew versions and downloads (brew cleanup)',
-      executable: brew, args: ['cleanup'],
     };
   }
   if (npm) {
@@ -79,6 +76,14 @@ export async function packageMaintenance() {
     };
   }
   if (bun) {
+    const standaloneBun = join(process.env.BUN_INSTALL || join(homedir(), '.bun'), 'bin', 'bun');
+    // Homebrew and runtime managers own their own installations.
+    if (await realpath(bun).catch(() => undefined) === standaloneBun) {
+      tasks.bunRuntime = {
+        label: 'Upgrade standalone Bun (bun upgrade)',
+        executable: bun, args: ['upgrade'],
+      };
+    }
     tasks.bun = {
       label: 'Update global Bun packages (bun update --global)',
       executable: bun, args: ['update', '--global'],
@@ -89,35 +94,18 @@ export async function packageMaintenance() {
     return;
   }
 
-  const selected = await checkbox({
-    message: 'Select package maintenance tasks, or press Enter to skip',
-    choices: Object.entries(tasks).map(([value, task]) => ({ value, name: task.label })),
-  });
-  if (!selected.length || !await confirm({
-    message: 'Run the selected package maintenance tasks?',
-    default: false,
-  })) return;
-
   const locations = await Promise.all([
-    brew && selected.some(id => id === 'upgrade' || id === 'cleanup') ? packageLocation(brew, ['--prefix']) : undefined,
-    brew && selected.includes('cleanup') ? packageLocation(brew, ['--cache']) : undefined,
-    npm && selected.includes('npm') ? packageLocation(npm, ['prefix', '--global']) : undefined,
-    bun && selected.includes('bun') ? packageLocation(bun, ['pm', 'bin', '--global']) : undefined,
+    brew ? packageLocation(brew, ['--prefix']) : undefined,
+    npm ? packageLocation(npm, ['prefix', '--global']) : undefined,
+    bun ? packageLocation(bun, ['pm', 'bin', '--global']) : undefined,
   ]);
   const before = await measureCleanupVolumes([], locations.filter(path => path !== undefined));
 
-  let upgradeFailed = false;
-  for (const [id, task] of Object.entries(tasks)) {
-    if (!selected.includes(id)) continue;
-    if (id === 'cleanup' && upgradeFailed) {
-      console.log('Skipped Homebrew cleanup after the upgrade failed.');
-      continue;
-    }
+  for (const task of Object.values(tasks)) {
     console.log(`\n${task.label}`);
     try {
       await runPackageTask(task);
     } catch (error) {
-      if (id === 'upgrade') upgradeFailed = true;
       process.exitCode = 1;
       console.error(`${task.label} failed: ${error instanceof Error ? error.message : String(error)}`);
     }

@@ -1,0 +1,8 @@
+{
+  "bundleIdentifier": "io.github.jsj.clean-my-machine.notifications",
+  "displayName": "Clean My Machine",
+  "icon": "desktop/build/icon.png",
+  "key": "clean-my-machine",
+  "policy": [],
+  "version": 1
+}

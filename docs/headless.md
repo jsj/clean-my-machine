@@ -1,11 +1,10 @@
-# Headless commands (Mac and Windows)
+# Headless commands for macOS, Windows and Linux
 
 One `clean-my-machine` entry point shares package discovery, explicit selection,
 planning, execution and JSON/NDJSON envelopes. Manager commands, command launching,
-and cache paths vary by OS. Existing Mac interactive commands remain available.
-Windows enables the headless package/review commands below; legacy Mac cleanup,
-Xcode, app installation and maintenance commands fail clearly on Windows. Linux
-is intentionally deferred.
+and cache paths vary by OS. All three platforms support the headless commands
+below. macOS also supports scanner-based cleanup, Xcode, app installation and
+system maintenance.
 
 ```sh
 clean-my-machine packages inventory --ndjson
@@ -23,7 +22,7 @@ clean-my-machine review worktrees --root C:\Developer\gh\clean-my-machine --ndjs
 ```
 
 Inventory detects Winget, Scoop, Chocolatey, npm globals and Bun globals on
-Windows; Homebrew, npm globals and Bun globals on Mac. Missing managers are
+Windows, and Homebrew, npm globals and Bun globals on macOS and Linux when installed. Missing managers are
 omitted. Detected managers that fail are reported in completion `errors` and
 produce exit 1. Winget uses a temporary export (removed afterwards); its catalog
 matches do **not** prove which installer originally installed an application.
@@ -60,7 +59,7 @@ Execution stops after the first failure and reports remaining tasks as skipped.
 `review caches` measures known developer cache locations without deleting or
 following junctions/symlinks. It reports inaccessible paths as errors and exits 1.
 It does not currently discover customized npm/pip/Yarn cache settings, scan whole
-package stores, or implement Windows cleanup. `review worktrees` uses Git's
+package stores, or delete files. Linux review uses `XDG_CACHE_HOME` for pip and Yarn when it is an absolute path. `review worktrees` uses Git's
 registered worktrees for explicitly supplied repository roots, including agent
 worktrees registered there. It identifies primary and linked checkouts, recognizes
 Codex, Claude and Cursor worktree directory conventions, and reports locks,
@@ -84,8 +83,7 @@ command metadata. An unrecoverable failure emits an `error` with
 JSON uses an envelope with `type` and `records`. Exit 0 means successful
 inventory/review/plan/execution, 1 means failure or partial results. Discovery is
 currently buffered per command; records are emitted after discovery completes.
-No headless invocation opens a menu. Bare invocations and commands requiring
-interactive selection fail with an actionable error. Mac headless `clean`
+A bare invocation on macOS runs a read-only scan. Windows and Linux require an explicit shared command. Mac headless `clean`
 requires explicit categories/`--all` plus `--yes` for writes, or `--dry-run`.
 
 Local verification uses mocked package managers, closed-stdin CLI subprocesses,

@@ -21,11 +21,11 @@ export async function maintenanceCommand(options: MaintenanceCommandOptions): Pr
   const tasks: { name: string; fn: () => Promise<MaintenanceResult> }[] = [];
 
   if (options.dns) {
-    tasks.push({ name: 'Flush DNS Cache', fn: flushDnsCache });
+    tasks.push({ name: 'Flush DNS Cache', fn: options.dryRun ? async () => ({ success: true, message: '[DRY RUN] Would flush DNS cache' }) : flushDnsCache });
   }
 
   if (options.purgeable) {
-    tasks.push({ name: 'Free Purgeable Space', fn: freePurgeableSpace });
+    tasks.push({ name: 'Free Purgeable Space', fn: options.dryRun ? async () => ({ success: true, message: '[DRY RUN] Would free purgeable space' }) : freePurgeableSpace });
   }
 
   if (options.timemachine) {

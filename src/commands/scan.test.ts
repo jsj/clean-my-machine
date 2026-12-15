@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { scanCommand, listCategories } from './scan.js';
+import { checkXcodeUpdate } from './xcode-updates.js';
 import * as scanners from '../scanners/index.js';
+
+vi.mock('./xcode-updates.js', () => ({ checkXcodeUpdate: vi.fn(async () => undefined) }));
 
 vi.mock('../scanners/index.js', () => ({
   runAllScans: vi.fn(),
@@ -48,6 +51,22 @@ describe('scan command', () => {
       expect(result.totalSize).toBe(1000);
 
       consoleSpy.mockRestore();
+    });
+
+    it('includes the Xcode update in machine-readable scan output', async () => {
+      vi.mocked(scanners.runAllScans).mockResolvedValue({ results: [], totalSize: 0, totalItems: 0 });
+      const update = {
+        installed: '27.3 beta 2 (27C5035i)',
+        status: 'update-available',
+        available: '27.3 RC 1 (27C47)',
+        url: 'https://developer.apple.com/download/',
+      } as const;
+      vi.mocked(checkXcodeUpdate).mockResolvedValueOnce(update);
+      const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      await scanCommand({ json: true });
+
+      expect(JSON.parse(consoleSpy.mock.calls[0][0]).xcode).toEqual(update);
     });
 
     it('should run specific category scan', async () => {
