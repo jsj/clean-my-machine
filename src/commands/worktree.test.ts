@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import confirm from '@inquirer/confirm';
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runScans } from '../scanners/index.js';
 import { CATEGORIES } from '../types.js';
 import { notifyCleanupComplete } from '../notifications.js';
-import { reviewAgentWorktrees as review } from './worktree.js';
+import { addClonedWorktree, removeAgentWorktree, reviewAgentWorktrees as review } from './worktree.js';
 
 vi.mock('@inquirer/confirm', () => ({ default: vi.fn() }));
 vi.mock('@inquirer/select', () => ({ default: vi.fn() }));
@@ -30,7 +30,7 @@ function git(cwd: string, ...args: string[]): string {
 beforeEach(async () => {
   vi.resetAllMocks();
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  directory = await mkdtemp(join(tmpdir(), 'cmm-remove-worktree-'));
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'cmm-remove-worktree-')));
   source = join(directory, 'source');
   target = join(directory, 'target');
   git(directory, 'init', '-q', source);
@@ -225,4 +225,45 @@ it('does not notify when an opted-in removal is declined', async () => {
 
   expect(existsSync(target)).toBe(true);
   expect(notifyCleanupComplete).not.toHaveBeenCalled();
+});
+
+it.runIf(process.platform === 'darwin')('creates an APFS clone from the committed files only', async () => {
+  const destination = join(directory, 'cloned');
+  await writeFile(join(source, '.env'), 'local secret');
+  vi.spyOn(process, 'cwd').mockReturnValue(source);
+  await addClonedWorktree(destination, 'fixture-cloned');
+  expect(await readFile(join(destination, '.gitignore'), 'utf8')).toBe('.env\n');
+  expect(existsSync(join(destination, '.env'))).toBe(false);
+  expect(git(destination, 'status', '--porcelain')).toBe('');
+  expect(git(destination, 'branch', '--show-current').trim()).toBe('fixture-cloned');
+});
+
+it.runIf(process.platform === 'darwin')('rejects a nested target or dirty source before creating an APFS clone', async () => {
+  vi.spyOn(process, 'cwd').mockReturnValue(source);
+  await expect(addClonedWorktree(join(source, 'nested'))).rejects.toThrow('outside the source checkout');
+  await writeFile(join(source, '.gitignore'), '*.local\n');
+  await expect(addClonedWorktree(join(directory, 'dirty'))).rejects.toThrow('Commit or stash tracked changes');
+});
+
+it.runIf(process.platform === 'darwin')('previews and applies explicit worktree removal', async () => {
+  await removeAgentWorktree(target, false);
+  expect(existsSync(target)).toBe(true);
+  await removeAgentWorktree(target, true);
+  expect(existsSync(target)).toBe(false);
+});
+
+it.runIf(process.platform === 'darwin')('rolls back a clone when the requested branch already exists', async () => {
+  const destination = join(directory, 'rollback');
+  git(source, 'branch', 'existing');
+  vi.spyOn(process, 'cwd').mockReturnValue(source);
+  await expect(addClonedWorktree(destination, 'existing')).rejects.toThrow('Could not finish the copy-on-write worktree');
+  expect(existsSync(destination)).toBe(false);
+  expect(git(source, 'worktree', 'list')).not.toContain(destination);
+});
+
+it.runIf(process.platform === 'darwin')('does not remove unlisted or locked worktrees through explicit removal', async () => {
+  await expect(removeAgentWorktree(source, true)).rejects.toThrow('Select an eligible checkout');
+  git(source, 'worktree', 'lock', target);
+  await expect(removeAgentWorktree(target, true)).rejects.toThrow(/locked/i);
+  expect(existsSync(target)).toBe(true);
 });

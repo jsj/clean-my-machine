@@ -41,18 +41,20 @@ describe('headless CLI', () => {
   });
 });
 describe('read-only cache measurement', () => {
-  it.runIf(process.platform === 'linux')('reviews the cache under XDG_CACHE_HOME', async () => {
+  it.runIf(process.platform !== 'win32')('reviews the Linux cache under XDG_CACHE_HOME', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cmm-xdg-'));
     try {
       const pip = join(root, 'pip');
       await mkdir(pip);
       await writeFile(join(pip, 'fixture'), 'abc');
+      vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
       vi.stubEnv('XDG_CACHE_HOME', root);
       expect(await cacheFindings()).toContainEqual({
         category: 'dev-cache', name: 'pip', path: pip, bytes: 3, readOnly: true,
       });
     } finally {
       vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
       await rm(root, { recursive: true, force: true });
     }
   });

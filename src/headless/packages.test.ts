@@ -1,8 +1,8 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanPackageCache, executePlan, inventory, parsePackages, planUpgrades, planManagerMaintenance, type Inventory } from './packages.js';
+import { cleanPackageCache, executePlan, inventory, parsePackages, planUpgrades, planManagerMaintenance, run, type Inventory } from './packages.js';
 
 const data: Inventory = { managers: { npm: 'npm.cmd', scoop: 'scoop.ps1', winget: 'winget.exe', bun: 'bun.exe' }, errors: {}, packages: [
   { manager: 'npm', id: '@scope/tool', version: '1' }, { manager: 'scoop', id: 'nodejs-lts', version: '22' },
@@ -114,4 +114,92 @@ describe('native package cache cleanup', () => {
     await expect(cleanPackageCache('npm', true, execute)).rejects.toThrow('inside your home directory');
     expect(execute).toHaveBeenCalledTimes(2);
   });
+});
+
+it('reads Homebrew formula and cask versions and keeps inventory errors scoped', async () => {
+  const execute = async (command: string, args: string[]) => {
+    if (command === 'Get-Command') return args[0];
+    if (command === 'brew') return JSON.stringify({
+      formulae: [{ name: 'git', installed: [{ version: '1' }, { version: '2' }] }],
+      casks: [{ token: 'editor', installed: '3' }],
+    });
+    if (command === 'npm') return JSON.stringify({ dependencies: { tool: {} } });
+    return '└── bun-tool@1';
+  };
+  if (process.platform === 'win32') return;
+  const result = await inventory(execute);
+  expect(result.errors).toEqual({});
+  expect(result.packages).toMatchObject([
+    { id: 'git', version: '1,2' }, { id: 'editor', version: '3' },
+    { id: 'tool', version: 'unknown' }, { id: 'bun-tool', version: '1' },
+  ]);
+});
+
+it('reads and removes the temporary Winget export', async () => {
+  vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }));
+  let exported: string | undefined;
+  try {
+    const result = await inventory(async (command, args) => {
+      if (command === 'Get-Command') return ['winget', 'choco'].includes(args[0]) ? args[0] : '';
+      if (command === 'choco') return 'git|2';
+      exported = args[args.indexOf('--output') + 1];
+      await writeFile(exported, JSON.stringify({ Sources: [
+        { Packages: [{ PackageIdentifier: 'Git.Git' }] }, {},
+      ] }));
+      return '';
+    });
+    expect(result.errors).toEqual({});
+    expect(result.packages).toMatchObject([{ id: 'Git.Git', version: 'unknown' }, { id: 'git', version: '2' }]);
+    if (!exported) throw new Error('Winget did not export an inventory');
+    await expect(readFile(exported)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.runIf(process.platform !== 'win32')('locates executables and invokes commands with stdin closed', async () => {
+  const executable = (await run('Get-Command', ['node'])).trim();
+  expect(executable).toBeTruthy();
+  expect(await run('Get-Command', ['cmm-fixture-manager-not-installed'])).toBe('');
+  expect(await run(executable, ['-e', 'process.stdin.resume().on("end", () => console.log("closed"))'])).toBe('closed\n');
+});
+
+it('fails closed for unsupported cache managers and invalid cache paths', async () => {
+  const execute = vi.fn().mockResolvedValueOnce('pip3').mockResolvedValueOnce('relative');
+  await expect(cleanPackageCache('bun', true, execute)).rejects.toThrow('Select --manager');
+  await expect(cleanPackageCache('pip', true, execute)).rejects.toThrow('absolute directory');
+  expect(execute).toHaveBeenCalledTimes(2);
+  const absent = vi.fn().mockResolvedValue('');
+  await expect(cleanPackageCache('pip', true, absent)).rejects.toThrow('not found');
+  expect(absent).toHaveBeenLastCalledWith('Get-Command', ['pip3']);
+});
+
+it('distinguishes missing cache directories from files and out-of-home paths', async () => {
+  const fixture = await mkdtemp(join(homedir(), '.cmm-cache-paths-'));
+  try {
+    const missing = join(fixture, 'missing');
+    const file = join(fixture, 'file');
+    await writeFile(file, '');
+    const manager = (path: string) => vi.fn().mockResolvedValueOnce('npm').mockResolvedValueOnce(path);
+    const execute = manager(missing);
+    expect(await cleanPackageCache('npm', true, execute)).toEqual({ manager: 'npm', path: missing, status: 'missing' });
+    expect(execute).toHaveBeenCalledTimes(2);
+    await expect(cleanPackageCache('npm', true, manager(file))).rejects.toThrow('not a directory');
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+it('reports unavailable package managers and blocks incomplete manager plans', async () => {
+  const missing = planManagerMaintenance({ packages: [], managers: { winget: 'winget' }, errors: {} }, ['brew', 'winget']);
+  expect(missing.reports).toMatchObject([
+    { manager: 'brew', status: 'unavailable' },
+    { manager: 'winget', status: 'unavailable' },
+  ]);
+  const execute = vi.fn();
+  expect(await executePlan(missing, true, execute)).toMatchObject({ executed: false, success: false, results: [] });
+  expect(execute).not.toHaveBeenCalled();
+  expect(() => planUpgrades({
+    packages: [{ manager: 'npm', id: 'invalid..id', version: '1' }], managers: { npm: 'npm' }, errors: {},
+  }, ['npm:invalid..id'])).toThrow('Unsupported package id');
 });
