@@ -7,6 +7,7 @@ below. All three platforms also support directory size reports and explicit repo
 
 ```sh
 clean-my-machine packages inventory --ndjson
+clean-my-machine packages cache-clean --manager npm --dry-run --ndjson
 clean-my-machine packages runtimes --ndjson
 clean-my-machine packages upgrade --package winget:Oven-sh.Bun --dry-run --ndjson
 clean-my-machine packages upgrade --package npm:agent-browser --ndjson
@@ -55,10 +56,15 @@ record identifies the component (runtime, manager or package) and status.
 Plans describe the commands to run. They do not assert a newer version exists.
 Execution stops after the first failure and reports remaining tasks as skipped.
 
+`packages cache-clean --manager npm` and `--manager pip` preview clearing
+the selected tool's configured download cache. Use `--yes` to apply.
+The cache must be inside your home directory. These commands use the selected
+tool's cache cleanup command. Bun's shared install store is outside their scope.
+
 `review caches` measures known developer cache locations without deleting or
 following junctions/symlinks. It reports inaccessible paths as errors and exits 1.
 It does not currently discover customized npm/pip/Yarn cache settings, scan whole
-package stores, or delete files. Linux review uses `XDG_CACHE_HOME` for pip and Yarn when it is an absolute path. `review worktrees` uses Git's
+package stores, or delete files during review. Linux review uses `XDG_CACHE_HOME` for pip and Yarn when it is an absolute path. `review worktrees` uses Git's
 registered worktrees for explicitly supplied repository roots, including agent
 worktrees registered there. It identifies primary and linked checkouts, recognizes
 Codex, Claude and Cursor worktree directory conventions, and reports locks,

@@ -18,6 +18,7 @@ Use the [headless commands](docs/headless.md) to measure developer caches, revie
 clean-my-machine review caches --dry-run --ndjson
 clean-my-machine review worktrees --root . --ndjson
 clean-my-machine packages inventory --ndjson
+clean-my-machine packages cache-clean --manager npm --dry-run --ndjson
 clean-my-machine storage . --json
 clean-my-machine scan --root . --category node-modules --json
 clean-my-machine clean --root . --categories node-modules --dry-run --json

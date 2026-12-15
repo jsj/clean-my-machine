@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, delimiter } from 'node:path';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { isAbsolute, join, delimiter } from 'node:path';
 import { access } from 'node:fs/promises';
+import { containsPath, samePath } from '../utils/path-safety.js';
 
 const launch = promisify(execFile);
 function exec(command: string, args: string[]) {
@@ -39,6 +40,29 @@ export const run: Run = async (command, args) => {
   const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
   return stdout.replace(/^\uFEFF/, '');
 };
+
+export async function cleanPackageCache(manager: string, apply: boolean, execute: Run = run) {
+  if (manager !== 'npm' && manager !== 'pip') throw new Error('Select --manager npm or --manager pip.');
+  const primary = (await execute('Get-Command', [manager])).trim();
+  const executable = primary || (manager === 'pip' ? (await execute('Get-Command', ['pip3'])).trim() : '');
+  if (!executable) throw new Error(`${manager} was not found on PATH.`);
+  const lookup = manager === 'npm' ? ['config', 'get', 'cache'] : ['cache', 'dir'];
+  const configured = (await execute(executable, lookup)).trim();
+  if (!isAbsolute(configured) || /[\r\n]/.test(configured)) throw new Error('The cache path must be an absolute directory.');
+  const home = await realpath(homedir());
+  const path = await realpath(configured).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (!path) return { manager, path: configured, status: 'missing' };
+  if (!containsPath(home, path) || samePath(home, path)) throw new Error('The cache must be inside your home directory.');
+  if (!(await stat(path)).isDirectory()) throw new Error('The configured cache is not a directory.');
+  const args = manager === 'npm'
+    ? ['cache', 'clean', '--force', '--cache', path]
+    : ['--cache-dir', path, 'cache', 'purge'];
+  const log = apply ? await execute(executable, args) : undefined;
+  return { manager, path, executable, args, status: apply ? 'completed' : 'planned', log };
+}
 
 export function parsePackages(manager: Manager, output: string): InstalledPackage[] {
   const row = (id: string, version: string): InstalledPackage => ({ manager, id, version });

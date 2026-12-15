@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
-import { executePlan, inventory, parsePackages, planUpgrades, planManagerMaintenance, type Inventory } from './packages.js';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it, expect, vi } from 'vitest';
+import { cleanPackageCache, executePlan, inventory, parsePackages, planUpgrades, planManagerMaintenance, type Inventory } from './packages.js';
 
 const data: Inventory = { managers: { npm: 'npm.cmd', scoop: 'scoop.ps1', winget: 'winget.exe', bun: 'bun.exe' }, errors: {}, packages: [
   { manager: 'npm', id: '@scope/tool', version: '1' }, { manager: 'scoop', id: 'nodejs-lts', version: '22' },
@@ -81,4 +84,34 @@ it('blocks all writes when an installer is uncertain and reports failures separa
   const result = await executePlan(plan, true, execute);
   expect(result.results.map(r => r.status)).toEqual(['completed', 'failed', 'skipped']);
   expect(calls).toEqual(['scoop.ps1', 'npm.cmd']);
+});
+
+describe('native package cache cleanup', () => {
+  it.each([
+    ['npm', ['config', 'get', 'cache'], (path: string) => ['cache', 'clean', '--force', '--cache', path]],
+    ['pip', ['cache', 'dir'], (path: string) => ['--cache-dir', path, 'cache', 'purge']],
+  ] as const)('pins the %s cache path and only applies on request', async (manager, lookup, command) => {
+    const fixture = await mkdtemp(join(homedir(), '.cmm-cache-test-'));
+    try {
+      const path = await realpath(fixture);
+      const execute = vi.fn()
+        .mockResolvedValueOnce(manager)
+        .mockResolvedValueOnce(fixture)
+        .mockResolvedValueOnce(manager)
+        .mockResolvedValueOnce(fixture)
+        .mockResolvedValueOnce('cleared');
+      expect(await cleanPackageCache(manager, false, execute)).toMatchObject({ path, status: 'planned' });
+      expect(execute.mock.calls).toEqual([['Get-Command', [manager]], [manager, lookup]]);
+      expect(await cleanPackageCache(manager, true, execute)).toMatchObject({ path, status: 'completed' });
+      expect(execute).toHaveBeenLastCalledWith(manager, command(path));
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects the home directory resolved by a manager', async () => {
+    const execute = vi.fn().mockResolvedValueOnce('npm').mockResolvedValueOnce(homedir());
+    await expect(cleanPackageCache('npm', true, execute)).rejects.toThrow('inside your home directory');
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
 });

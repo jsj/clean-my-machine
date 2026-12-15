@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { inventory, executePlan, runtimeFor, planManagerMaintenance, type Manager } from './packages.js';
+import { cleanPackageCache, inventory, executePlan, runtimeFor, planManagerMaintenance, type Manager } from './packages.js';
 import { cacheFindings, reviewWorktrees } from './review.js';
 
 interface OutputOptions { json?: boolean; ndjson?: boolean; }
@@ -39,6 +39,15 @@ export function registerHeadlessCommands(program: Command) {
       const { results, ...summary } = await executePlan(plan, requested);
       if (!summary.success) process.exitCode = 1;
       emit(summary.executed ? 'upgrade' : 'plan', results, options, summary);
+    });
+  output(packages.command('cache-clean').description('Clear the selected npm or pip download cache')
+    .requiredOption('--manager <name>', 'Select npm or pip')
+    .option('--yes', 'Apply cleanup').option('--dry-run', 'Preview only'))
+    .action(async options => {
+      supportedPlatform();
+      const dryRun = !options.yes || !!options.dryRun || !!program.opts().dryRun;
+      const result = await cleanPackageCache(options.manager, !dryRun);
+      emit('cache-cleanup', [result], options, { dryRun });
     });
   output(packages.command('runtimes')).action(async options => {
     supportedPlatform();
