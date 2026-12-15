@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { directoryBytes } from '../headless/review.js';
+import { supportsMacCommands } from '../platform.js';
 import { formatSize } from '../utils/size.js';
 import { availableBytes } from '../utils/volumes.js';
 
@@ -15,11 +17,24 @@ async function folderSizes(path: string, dev: number) {
   const entries = await readdir(path, { withFileTypes: true });
   const folders = await Promise.all(entries.filter(entry => entry.isDirectory()).map(async entry => {
     const child = join(path, entry.name);
-    const info = await stat(child).catch(() => undefined);
-    return info?.dev === dev ? child : undefined;
+    const info = await lstat(child).catch(() => undefined);
+    return { child, info };
   }));
-  const allowed = new Set(folders.filter(folder => folder !== undefined));
-  let partial = false;
+  const paths = folders.filter(({ info }) => info?.isDirectory() && info.dev === dev).map(({ child }) => child);
+  let partial = folders.some(({ info }) => !info);
+  if (!supportsMacCommands) {
+    const rows = [];
+    for (const folder of paths) {
+      try {
+        rows.push({ path: folder, bytes: await directoryBytes(folder, dev) });
+      } catch {
+        partial = true;
+      }
+    }
+    rows.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+    return { rows, partial };
+  }
+  const allowed = new Set(paths);
   const output = await du('/usr/bin/du', ['-k', '-x', '-d', '1', path], {
     timeout: 90000,
     maxBuffer: 8 * 1024 * 1024,
@@ -44,7 +59,7 @@ export async function mapLargestFolders(directory: string, json = false): Promis
     availableBytes(path).catch(() => undefined),
   ]);
   if (json) {
-    console.log(JSON.stringify({ path, freeBytes, ...result }, null, 2));
+    console.log(JSON.stringify({ path, freeBytes, sizeBasis: supportsMacCommands ? 'allocated-bytes' : 'logical-bytes', ...result }, null, 2));
   } else {
     console.log(`${displayPath(path)}${freeBytes === undefined ? '' : ` · ${formatSize(freeBytes)} available`}`);
     for (const row of result.rows) {

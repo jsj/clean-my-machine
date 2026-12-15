@@ -70,7 +70,7 @@ jobs:
       # Installs the menu bar app from the latest release with both installers, on a real
       # Mac, and checks it ends up intact, validly signed (ad-hoc) and without quarantine.
       - name: Test app installers
-        if: matrix.node-version == 22
+        if: matrix.node-version == 22 && github.event_name != 'release' && github.ref_type != 'tag'
         env:
           MAC_CLEANER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -104,9 +104,14 @@ jobs:
           node-version: 26
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun run test src/headless
+      - run: bun run test src/headless src/commands/repo-cli.test.ts
       - run: bun run build
-      - run: node dist/index.mjs --ndjson review worktrees --root .
+      - name: Install packed CLI
+        shell: bash
+        run: |
+          archive=$(npm pack --ignore-scripts --quiet)
+          npm install --prefix .cli-smoke --no-audit --no-fund "./$archive"
+      - run: node .cli-smoke/node_modules/clean-my-machine/dist/index.mjs --ndjson review worktrees --root .
 
   publish:
     needs: [test, shared-cli]

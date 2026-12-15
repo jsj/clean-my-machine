@@ -10,9 +10,9 @@ beforeEach(async () => {
   await mkdir(join(root, 'target'), { recursive: true }); await writeFile(join(root, 'Cargo.toml'), ''); await writeFile(join(root, 'target/file'), 'data');
 });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
-function cli(args: string[]) {
+function cli(args: string[], supportsMacCommands = true) {
   // An isolated os.homedir mock avoids reading the user's config in this subprocess.
-  const source = `import { mock } from 'bun:test'; import * as os from 'os'; mock.module('os', () => ({ ...os, homedir: () => ${JSON.stringify(home)} })); mock.module(${JSON.stringify(resolve('src/platform.ts'))}, () => ({ supportsMacCommands: true })); process.argv = ['bun', 'mac-cleaner', ...${JSON.stringify(args)}]; await import(${JSON.stringify(resolve('src/index.ts'))});`;
+  const source = `import { mock } from 'bun:test'; import * as os from 'os'; mock.module('os', () => ({ ...os, homedir: () => ${JSON.stringify(home)} })); mock.module(${JSON.stringify(resolve('src/platform.ts'))}, () => ({ supportsMacCommands: ${supportsMacCommands} })); process.argv = ['bun', 'mac-cleaner', ...${JSON.stringify(args)}]; await import(${JSON.stringify(resolve('src/index.ts'))});`;
   const harness = join(home, 'invoke.ts'); writeFileSync(harness, source);
   const result = spawnSync('bun', [harness], { encoding: 'utf8', timeout: 15000 });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: () => { if (!result.stdout) throw new Error(result.stderr); return JSON.parse(result.stdout); } };
@@ -70,9 +70,44 @@ it.each([
   expect(result.stderr).toContain(message);
 });
 
-it('previews DNS and purgeable-space maintenance', () => {
+it.runIf(process.platform === 'darwin')('previews DNS and purgeable-space maintenance', () => {
   const result = cli(['maintenance', '--dns', '--purgeable', '--dry-run']);
   expect(result.status, result.stderr + result.stdout).toBe(0);
   expect(result.stderr).toContain('[DRY RUN] Would flush DNS cache');
   expect(result.stderr).toContain('[DRY RUN] Would free purgeable space');
+});
+
+it('scans and cleans selected repository artifacts through the portable CLI', async () => {
+  const scan = cli(['scan', '--root', root, '--category', 'rust-artifacts', '--json'], false);
+  expect(scan.status, scan.stderr + scan.stdout).toBe(0);
+  expect(scan.json()).toMatchObject({ totalItems: 1 });
+  const args = ['clean', '--root', root, '--categories', 'rust-artifacts', '--json'];
+  const dryRun = cli([...args, '--dry-run', '--yes'], false);
+  expect(dryRun.status, dryRun.stderr + dryRun.stdout).toBe(0);
+  expect(dryRun.json()).toMatchObject({ totalCleanedItems: 0, wouldCleanItems: 1 });
+  expect(await readFile(join(root, 'target/file'), 'utf8')).toBe('data');
+  const applied = cli([...args, '--yes'], false);
+  expect(applied.status, applied.stderr + applied.stdout).toBe(0);
+  expect(applied.json()).toMatchObject({ totalCleanedItems: 1 });
+  await expect(readFile(join(root, 'target/file'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('requires an explicit root and portable categories before cleaning', () => {
+  const noRoot = cli(['clean', '--categories', 'rust-artifacts', '--yes', '--json'], false);
+  expect(noRoot.status).toBe(1);
+  expect(noRoot.json().error.message).toContain('Supply --root');
+  const mixed = cli(['clean', '--root', root, '--categories', 'rust-artifacts,trash', '--yes', '--json'], false);
+  expect(mixed.status).toBe(1);
+  expect(mixed.json().error.message).toContain('Select repository artifacts explicitly');
+});
+
+it('maps folder sizes with the portable storage command', async () => {
+  await mkdir(join(root, 'smaller'));
+  await writeFile(join(root, 'smaller', 'file'), 'a');
+  const storage = cli(['storage', root, '--json'], false);
+  expect(storage.status, storage.stderr + storage.stdout).toBe(0);
+  expect(storage.json()).toMatchObject({
+    sizeBasis: 'logical-bytes', partial: false,
+    rows: [{ path: join(root, 'target'), bytes: 4 }, { path: join(root, 'smaller'), bytes: 1 }],
+  });
 });

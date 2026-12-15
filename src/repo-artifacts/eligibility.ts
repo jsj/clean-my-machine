@@ -69,7 +69,10 @@ export async function normalizePolicy(categories: RepoCategoryId[], options: Sca
     const lexical = resolve(input.startsWith('~/') ? join(homedir(), input.slice(2)) : input);
     try {
       const path = await realpath(lexical);
-      if (![home, '/Users', '/Volumes'].some((base) => containsPath(base, path) && !samePath(base, path)) || [home, '/Users', '/Volumes'].includes(path)) throw new EligibilityError('INVALID_ROOT');
+      const allowedBases = process.platform === 'darwin' ? [home, '/Users', '/Volumes'] : [home];
+      if (!allowedBases.some(base => containsPath(base, path)) || allowedBases.some(base => samePath(base, path))) {
+        throw new EligibilityError('INVALID_ROOT');
+      }
       const stat = await lstat(path);
       if (!stat.isDirectory()) throw new EligibilityError('INVALID_ROOT');
       if (!roots.some((r) => r.input === lexical && r.nodeOnly === nodeOnly)) roots.push({ input: lexical, path, nodeOnly, dev: stat.dev, ino: stat.ino });

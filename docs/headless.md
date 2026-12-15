@@ -3,8 +3,7 @@
 One `clean-my-machine` entry point shares package discovery, explicit selection,
 planning, execution and JSON/NDJSON envelopes. Manager commands, command launching,
 and cache paths vary by OS. All three platforms support the headless commands
-below. macOS also supports scanner-based cleanup, Xcode, app installation and
-system maintenance.
+below. All three platforms also support directory size reports and explicit repository artifact cleanup. macOS additionally supports system cleanup, Xcode, app installation and maintenance.
 
 ```sh
 clean-my-machine packages inventory --ndjson
@@ -83,7 +82,14 @@ command metadata. An unrecoverable failure emits an `error` with
 JSON uses an envelope with `type` and `records`. Exit 0 means successful
 inventory/review/plan/execution, 1 means failure or partial results. Discovery is
 currently buffered per command; records are emitted after discovery completes.
-A bare invocation on macOS runs a read-only scan. Windows and Linux require an explicit shared command. Mac headless `clean`
+A bare invocation on macOS runs a read-only scan. Windows and Linux require an explicit shared command.
+
+For repository artifacts, use `scan --root . --category node-modules --json` and
+`clean --root . --categories node-modules --dry-run --json`. Use `--yes` in place of
+`--dry-run` to apply the selected cleanup. Windows and Linux require the root to
+be inside your home directory and accept `node-modules`, `node-build-artifacts`,
+`rust-artifacts` and `go-artifacts`. The existing age, keep and Git safety rules apply.
+`storage . --json` reports allocated sizes on macOS and logical sizes on Windows and Linux. Mac headless `clean`
 requires explicit categories/`--all` plus `--yes` for writes, or `--dry-run`.
 
 Local verification uses mocked package managers, closed-stdin CLI subprocesses,

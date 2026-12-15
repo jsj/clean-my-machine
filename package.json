@@ -1,7 +1,7 @@
 {
   "name": "clean-my-machine",
-  "version": "1.4.4",
-  "description": "Developer cache and Git worktree review, package upgrades on macOS, Windows and Linux, and Mac cleanup",
+  "version": "1.5.0",
+  "description": "Developer cleanup, cache and Git worktree review, and package upgrades for macOS, Windows and Linux",
   "type": "module",
   "bin": {
     "clean-my-machine": "dist/index.mjs"

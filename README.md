@@ -1,6 +1,6 @@
 ![Clean My Machine. Find your biggest folders.](.README/cover.png)
 
-Review developer caches, Git worktrees and package updates on macOS, Windows and Linux. On macOS, you can also scan for cleanable files and choose what to remove.
+Find large folders, clean rebuildable repository artifacts, and review developer caches, Git worktrees and package updates on macOS, Windows and Linux. macOS also supports system cleanup and maintenance.
 
 ```sh
 bunx clean-my-machine
@@ -12,12 +12,15 @@ The full scan checks the active Xcode against the public Xcode Releases catalog.
 
 ## Shared CLI for macOS, Windows and Linux
 
-Use the [headless commands](docs/headless.md) to measure developer caches, review Git worktrees and preview package upgrades. All three platforms support these commands. Scanner-based cleanup and system maintenance are available on macOS.
+Use the [headless commands](docs/headless.md) to measure developer caches, review Git worktrees and preview package upgrades. Use an explicit repository root under your home directory to clean selected artifact categories on Windows and Linux.
 
 ```sh
 clean-my-machine review caches --dry-run --ndjson
 clean-my-machine review worktrees --root . --ndjson
 clean-my-machine packages inventory --ndjson
+clean-my-machine storage . --json
+clean-my-machine scan --root . --category node-modules --json
+clean-my-machine clean --root . --categories node-modules --dry-run --json
 ```
 
 ## Mac commands

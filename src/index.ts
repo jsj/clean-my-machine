@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { registerHeadlessCommands } from './headless/cli.js';
+import { isRepoCategory } from './repo-artifacts/rules.js';
 import { supportsMacCommands } from './platform.js';
 import { cleanupItemSummary, notifyCleanupComplete } from './notifications.js';
 import { addClonedWorktree, removeAgentWorktree } from './commands/worktree.js';
@@ -249,7 +250,7 @@ worktree.command('remove')
   }));
 
 program.command('storage')
-  .description('List the largest immediate folders by allocated size on one filesystem')
+  .description('List the largest immediate folders on one filesystem')
   .argument('<path>', 'Directory to measure')
   .option('--json', 'Output JSON')
   .action(action(async (path, options) => mapLargestFolders(path, options.json)));
@@ -375,8 +376,20 @@ program.hook('preAction', (_parent, command) => {
   const options = command.optsWithGlobals();
   if (options.json && options.ndjson) throw new Error('Choose either --json or --ndjson.');
   if (shared) return;
-  if (!supportsMacCommands) {
-    throw new Error('Use packages inventory, packages upgrade, review caches or review worktrees on this platform.');
+  if (!supportsMacCommands && command.name() !== 'storage') {
+    const name = command.name();
+    if (parent !== pkg.name || !['scan', 'clean'].includes(name)) {
+      throw new Error('Use scan or clean for repository artifacts, or run packages or review.');
+    }
+    const local = command.opts();
+    const categories = name === 'scan' ? [local.category] : local.categories;
+    if (!categories?.length || categories.some((id: string | undefined) => !id || !isRepoCategory(id)) || local.all) {
+      throw new Error('Select repository artifacts explicitly: node-modules, node-build-artifacts, rust-artifacts or go-artifacts.');
+    }
+    if (!program.opts().root?.length && !local.root?.length) throw new Error('Supply --root <directory> inside your home directory.');
+    if (local.authorize || local.unsafe || program.opts().notify) {
+      throw new Error('--authorize, --unsafe and --notify are available only on macOS.');
+    }
   }
   if (options.ndjson) throw new Error('Use --ndjson with packages or review.');
   if (options.json) {

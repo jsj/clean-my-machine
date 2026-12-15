@@ -6,12 +6,12 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 
 // Read only: never follow junctions/symlinks or treat package stores as disposable.
-export async function directoryBytes(path: string): Promise<number> {
+export async function directoryBytes(path: string, device?: number): Promise<number> {
   const info = await lstat(path);
-  if (info.isSymbolicLink()) return 0;
+  if (info.isSymbolicLink() || (device !== undefined && info.dev !== device)) return 0;
   if (!info.isDirectory()) return info.size;
   let size = 0;
-  for (const entry of await readdir(path)) size += await directoryBytes(join(path, entry));
+  for (const entry of await readdir(path)) size += await directoryBytes(join(path, entry), device);
   return size;
 }
 export async function cacheFindings() {
