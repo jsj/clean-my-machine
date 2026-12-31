@@ -52,3 +52,13 @@ it('represents external tools at action scope without invented paths', async () 
   expect(result.totalFreedSpace).toBe(5);
   expect(process.exitCode).toBe(1);
 });
+it('never cleans partial findings from a failed scanner', async () => {
+  setup({ error: 'scan interrupted' });
+  await cleanCommand({ json: true, all: true, yes: true });
+  expect(output()).toMatchObject({
+    totalCleanedItems: 0, totalErrors: 1,
+    skippedCategories: [{ category: 'rust-artifacts', reason: 'SCAN_FAILED' }],
+  });
+  expect(scanners.getScanner).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+});

@@ -99,7 +99,7 @@ export async function cleanCommand(options: CleanCommandOptions): Promise<CleanS
     return null;
   }
 
-  let resultsWithItems = summary.results.filter((r) => r.items.length > 0);
+  let resultsWithItems = summary.results.filter((r) => !r.error && !r.skipped && r.items.length > 0);
 
   const riskyResults = resultsWithItems.filter((r) => r.category.safetyLevel === 'risky');
   const safeResults = resultsWithItems.filter((r) => r.category.safetyLevel !== 'risky');
@@ -221,7 +221,7 @@ async function cleanJsonCommand(options: CleanCommandOptions): Promise<CleanSumm
     warnings = scanned.results.flatMap((r) => (r.warnings ?? []).map((w) => ({ category: r.category.id, ...w })));
     const selected = scanned.results.filter((r) => {
       if (r.error) errors.push({ category: r.category.id, error: r.error });
-      const reason = r.skipped ?? (!options.unsafe && r.category.safetyLevel === 'risky' ? 'RISK_NOT_ENABLED' : undefined);
+      const reason = r.skipped ?? (r.error ? 'SCAN_FAILED' : !options.unsafe && r.category.safetyLevel === 'risky' ? 'RISK_NOT_ENABLED' : undefined);
       if (reason) skippedCategories.push({ category: r.category.id, reason });
       return !reason && r.items.length > 0;
     });
