@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-31
+
+- Save a JSON preview of repository cleanup with `--save-plan` and recheck it with `--apply-plan` before removal.
+- Discover commands, arguments and options with `clean-my-machine schema [path...] --json`.
+- Skip failed and skipped scans even when a scanner returns partial findings.
+
 ## [1.4.4] - 2026-11-27
 
 - Review and remove eligible older Git worktrees from the default menu.
