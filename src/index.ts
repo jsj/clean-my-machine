@@ -136,6 +136,8 @@ program
 
 program
   .command('clean')
+  .option('--save-plan <file>', 'Save a repository preview with --json --dry-run')
+  .option('--apply-plan <file>', 'Recheck a saved repository preview with --json --yes')
   .description('Clean explicitly selected categories')
   .option('--root <path>', 'Repository root override (repeatable)', appendOption)
   .option('--include <ecosystems>', 'Add ecosystems (node,rust,go)', parseEcosystems)
@@ -149,6 +151,7 @@ program
   .option('--unsafe', 'Include risky categories (downloads, iOS backups, etc)')
   .option('--no-progress', 'Disable progress bar')
   .action(action(async (options) => {
+    if ((options.savePlan !== undefined || options.applyPlan !== undefined) && !options.json) throw new Error('Saved plans require --json.');
     const dryRun = options.dryRun ?? program.opts().dryRun;
     const live = options.live ?? program.opts().live;
     if (!options.json) {
@@ -160,6 +163,8 @@ program
       throw new Error('--authorize requires a local terminal for administrator approval.');
     }
     const result = await cleanCommand({
+      savePlan: options.savePlan,
+      applyPlan: options.applyPlan,
       authorize: options.authorize,
       json: options.json,
       live,
@@ -369,6 +374,32 @@ program
     console.log('Use --list to show backups, --restore <dir> to bring one back, or --clean to remove old ones.');
   }));
 
+function describeCommand(command: Command): object {
+  return {
+    name: command.name(), aliases: command.aliases(), description: command.description(),
+    arguments: command.registeredArguments.map(arg => ({
+      name: arg.name(), required: arg.required, variadic: arg.variadic, choices: arg.argChoices,
+    })),
+    options: command.options.filter(option => !option.hidden).map(option => ({
+      flags: option.flags, description: option.description, required: option.mandatory,
+      value: option.required ? 'required' : option.optional ? 'optional' : 'none',
+      choices: option.argChoices,
+    })),
+    commands: command.commands.map(describeCommand),
+  };
+}
+
+program.command('schema [path...]').description('Describe commands and flags as JSON')
+  .option('--json', 'Output as JSON')
+  .action(action(async (path: string[]) => {
+    let target = program;
+    for (const name of path) {
+      const child = target.commands.find(c => c.name() === name || c.aliases().includes(name));
+      if (!child) throw new Error('Unknown command path.');
+      target = child;
+    }
+    console.log(JSON.stringify({ version: 1, command: describeCommand(target) }));
+  }));
 registerHeadlessCommands(program);
 program.hook('preAction', (_parent, command) => {
   const parent = command.parent?.name();
@@ -376,7 +407,7 @@ program.hook('preAction', (_parent, command) => {
   const options = command.optsWithGlobals();
   if (options.json && options.ndjson) throw new Error('Choose either --json or --ndjson.');
   if (shared) return;
-  if (!supportsMacCommands && command.name() !== 'storage') {
+  if (!supportsMacCommands && !['storage', 'schema'].includes(command.name())) {
     const name = command.name();
     if (parent !== pkg.name || !['scan', 'clean'].includes(name)) {
       throw new Error('Use scan or clean for repository artifacts, or run packages or review.');

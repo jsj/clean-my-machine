@@ -111,3 +111,23 @@ it('maps folder sizes with the portable storage command', async () => {
     rows: [{ path: join(root, 'target'), bytes: 4 }, { path: join(root, 'smaller'), bytes: 1 }],
   });
 });
+
+it('checks a saved plan against fresh targets before any removal', async () => {
+  const args = ['clean', '--root', root, '--categories', 'rust-artifacts', '--json'];
+  const file = join(home, 'preview.json');
+  const preview = cli([...args, '--dry-run', '--save-plan', file]);
+  expect(preview.status, preview.stdout + preview.stderr).toBe(0);
+  expect(cli([...args, '--dry-run', '--save-plan', file]).status).toBe(1);
+  await writeFile(join(root, 'target/file'), 'new data');
+  const changed = cli([...args, '--yes', '--apply-plan', file]);
+  expect(changed.json().errors[0].error).toContain('PLAN_CHANGED');
+  expect(await readFile(join(root, 'target/file'), 'utf8')).toBe('new data');
+  const fresh = file + '.new';
+  expect(cli([...args, '--dry-run', '--save-plan', fresh]).status).toBe(0);
+  expect(cli([...args, '--yes', '--apply-plan', fresh]).json().totalCleanedItems).toBe(1);
+}, 30000);
+
+it('describes available cleanup flags on portable hosts', () => {
+  const schema = cli(['schema', 'clean', '--json'], false).json();
+  expect(schema.command.options.map((o: {flags: string}) => o.flags)).toContain('--apply-plan <file>');
+});

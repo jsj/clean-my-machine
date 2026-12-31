@@ -68,3 +68,17 @@ bun run test
 ## License
 
 [MIT](LICENSE). Based on [mac-cleaner-cli by Gustavo Costa](https://github.com/guhcostan/mac-cleaner-cli).
+
+### Review and apply a saved repository cleanup
+
+```sh
+clean-my-machine schema clean --json
+clean-my-machine clean --root . --categories rust-artifacts --json --dry-run --save-plan ../review.json
+clean-my-machine clean --root . --categories rust-artifacts --json --yes --apply-plan ../review.json
+```
+
+Save the file outside the target directories. The preview creates a new file and never overwrites one.
+Repeat the same scope on apply. Cleanup rescans and compares eligible paths, directory and marker
+identities, file counts, sizes, newest timestamps, policy and backup settings. A mismatch stops
+the operation before cleanup. These are metadata checks, not file-content hashes.
+Plans require explicit repository categories and a complete, nonempty preview.

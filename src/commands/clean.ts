@@ -1,3 +1,5 @@
+import { planSnapshot, savePlan, verifyPlan } from './cleanup-plan.js';
+import { isRepoCategory } from '../repo-artifacts/rules.js';
 import chalk from 'chalk';
 import { cleanSelectedResults } from '../utils/cleanup.js';
 import confirm from '@inquirer/confirm';
@@ -41,6 +43,8 @@ function openUrl(url: string): void {
 }
 
 interface CleanCommandOptions extends RepoRequestOptions {
+  savePlan?: string;
+  applyPlan?: string;
   authorize?: boolean;
   json?: boolean;
   live?: boolean;
@@ -216,6 +220,15 @@ async function cleanJsonCommand(options: CleanCommandOptions): Promise<CleanSumm
     if (options.live) throw new Error('--live and --json cannot be combined');
     if (!options.all && !options.categories?.length) throw new Error('JSON_SELECTION_REQUIRED: use --all or --categories');
     if (!options.dryRun && !options.yes) throw new Error('JSON_CONFIRMATION_REQUIRED: actual JSON cleanup requires --yes');
+    const planning = options.savePlan !== undefined || options.applyPlan !== undefined;
+    if (planning) {
+      if (!options.roots?.length || options.all || !options.categories?.every(isRepoCategory))
+        throw new Error('PLAN_SCOPE: specify --root and repository --categories');
+      if (options.savePlan !== undefined && (!options.savePlan || !options.dryRun || options.applyPlan !== undefined))
+        throw new Error('PLAN_PREVIEW_REQUIRED: use --save-plan with --dry-run only');
+      if (options.applyPlan !== undefined && (!options.applyPlan || options.dryRun || !options.yes))
+        throw new Error('PLAN_CONFIRMATION_REQUIRED: use --apply-plan with --yes');
+    }
     const request = { roots: options.roots, includeEcosystems: options.includeEcosystems, excludePaths: options.excludePaths };
     const scanned = options.categories?.length ? await runScans(options.categories, request) : await runAllScans(request);
     warnings = scanned.results.flatMap((r) => (r.warnings ?? []).map((w) => ({ category: r.category.id, ...w })));
@@ -227,9 +240,18 @@ async function cleanJsonCommand(options: CleanCommandOptions): Promise<CleanSumm
     });
     const config = await loadConfig();
     if (config.repoPolicyError) throw new Error(config.repoPolicyError);
+    if (planning && (scanned.cancelled || skippedCategories.length || !selected.length ||
+        scanned.results.length !== options.categories?.length)) throw new Error('PLAN_INCOMPLETE_SCAN');
+    const snapshot = planning ? planSnapshot(scanned.results, !!config.backupEnabled) : '';
+    if (options.applyPlan) await verifyPlan(options.applyPlan, snapshot);
     const backup = config.backupEnabled && selected.some((r) => getScanner(r.category.id).supportsBackup !== false);
     const backupDir = backup ? (options.dryRun ? `${getBackupDir()}/dry-run` : await ensureBackupDir()) : undefined;
     result = await cleanSelectedResults(selected, getScanner, { dryRun: options.dryRun, backupDir, authorize: options.authorize });
+    if (options.savePlan) {
+      if (result.totalErrors || result.wouldCleanItems !== selected.reduce((n, r) => n + r.items.length, 0))
+        throw new Error('PLAN_INCOMPLETE_PREVIEW');
+      await savePlan(options.savePlan, snapshot);
+    }
   } catch (error) { errors.push({ error: error instanceof Error ? error.message : String(error) }); }
   result.totalErrors += errors.length;
   console.log(JSON.stringify({ version: 1, dryRun: !!options.dryRun, sizeBasis: 'estimated-logical-bytes', ...result, errors, warnings, skippedCategories }, null, 2));
