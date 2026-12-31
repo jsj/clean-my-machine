@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { planSnapshot } from './cleanup-plan.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanCommand } from './clean.js';
 import { CATEGORIES, type CleanResult, type ScanSummary } from '../types.js';
@@ -61,4 +65,62 @@ it('never cleans partial findings from a failed scanner', async () => {
   });
   expect(scanners.getScanner).not.toHaveBeenCalled();
   expect(process.exitCode).toBe(1);
+});
+
+const scope = { json: true, roots: ['/fixture'], categories: [CATEGORIES['rust-artifacts'].id] };
+function planScan(ino: number): ScanSummary {
+  const category = CATEGORIES['rust-artifacts'];
+  const identity = { category: 'rust-artifacts' as const, marker: 'Cargo.toml', markerDev: 1, markerIno: 2, dev: 1, ino };
+  return {
+    totalItems: 1, totalSize: 10,
+    results: [{ category, items: [item], totalSize: 10, context: {
+      complete: true, evidence: { [item.path]: identity },
+      repoPolicy: {
+        roots: [{ input: '/fixture', path: '/fixture', nodeOnly: false, dev: 1, ino: 1 }],
+        categories: ['rust-artifacts'], excludePaths: [], daysOld: 0, configDaysOld: 0, maxDepth: 4, explicitRoots: true,
+      },
+    } }],
+  };
+}
+
+it('checks the directory identity even when the replacement has the same size and path', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'clean-plan-'));
+  const file = join(dir, 'plan.json');
+  try {
+    setup();
+    const scan = vi.mocked(scanners.runScans);
+    scan.mockResolvedValueOnce(planScan(3)).mockResolvedValueOnce(planScan(4));
+    await cleanCommand({ ...scope, dryRun: true, savePlan: file });
+    expect(output().wouldCleanItems).toBe(1);
+    vi.clearAllMocks();
+    await cleanCommand({ ...scope, yes: true, applyPlan: file });
+    expect(output().errors[0].error).toContain('PLAN_CHANGED');
+    expect(scanners.getScanner).not.toHaveBeenCalled();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('rejects incomplete scans and missing identities and sorts targets consistently', () => {
+  const scan = planScan(3).results[0];
+  expect(() => planSnapshot([{ ...scan, warnings: [{ path: item.path, reason: 'inaccessible' }] }], false)).toThrow('PLAN_INCOMPLETE_SCAN');
+  const another = { ...item, path: '/fixture/another' };
+  expect(() => planSnapshot([{ ...scan, items: [another] }], false)).toThrow('PLAN_MISSING_IDENTITY');
+  const context = scan.context!;
+  const evidence = { ...context.evidence, [another.path]: { ...context.evidence[item.path], ino: 7 } };
+  const pair = { ...scan, context: { ...context, evidence }, items: [item, another] };
+  const first = planSnapshot([pair], false);
+  pair.items.reverse();
+  expect(planSnapshot([pair], false)).toBe(first);
+  expect(planSnapshot([pair], true)).not.toBe(first);
+});
+
+it.each([
+  [{ roots: [], dryRun: true, savePlan: 'plan' }, 'PLAN_SCOPE'],
+  [{ yes: true, savePlan: 'plan' }, 'PLAN_PREVIEW_REQUIRED'],
+  [{ dryRun: true, applyPlan: 'plan' }, 'PLAN_CONFIRMATION_REQUIRED'],
+] as const)('rejects invalid plan flags %j before scanning', async (flags, reason) => {
+  await cleanCommand({ ...scope, ...flags, roots: 'roots' in flags ? [] : scope.roots });
+  expect(output().errors[0].error).toContain(reason);
+  expect(scanners.runScans).not.toHaveBeenCalled();
 });
