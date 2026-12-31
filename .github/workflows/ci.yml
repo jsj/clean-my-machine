@@ -54,6 +54,8 @@ jobs:
       - name: Build
         run: bun run build
 
+      - run: npm run test:packed
+
       - name: Test CLI
         run: |
           node dist/index.mjs --help
@@ -101,12 +103,7 @@ jobs:
       - run: bun run typecheck
       - run: bun run test src/headless src/commands/repo-cli.test.ts
       - run: bun run build
-      - name: Install packed CLI
-        shell: bash
-        run: |
-          archive=$(npm pack --ignore-scripts --quiet)
-          npm install --prefix .cli-smoke --no-audit --no-fund "./$archive"
-      - run: node .cli-smoke/node_modules/clean-my-machine/dist/index.mjs --ndjson review worktrees --root .
+      - run: npm run test:packed
 
   publish:
     needs: [test, shared-cli]

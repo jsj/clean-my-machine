@@ -22,6 +22,7 @@
     "lint": "eslint src desktop/src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:packed": "node scripts/test-packed-cli.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "prepublishOnly": "bun run build",
