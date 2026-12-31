@@ -1,7 +1,7 @@
 {
   "name": "clean-my-machine-desktop",
   "productName": "Clean My Machine",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "Menu bar app that keeps your Mac clean automatically, powered by clean-my-machine",
