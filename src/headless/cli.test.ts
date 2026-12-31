@@ -48,6 +48,11 @@ describe('read-only cache measurement', () => {
       await mkdir(pip);
       await writeFile(join(pip, 'fixture'), 'abc');
       vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
+      // Keep every cache lookup inside the fixture, including non-XDG paths.
+      vi.stubEnv('HOME', root);
+      vi.stubEnv('BUN_INSTALL', join(root, '.bun'));
+      vi.stubEnv('GRADLE_USER_HOME', join(root, '.gradle'));
+      vi.stubEnv('XDG_DATA_HOME', join(root, 'data'));
       vi.stubEnv('XDG_CACHE_HOME', root);
       expect(await cacheFindings()).toContainEqual({
         category: 'dev-cache', name: 'pip', path: pip, bytes: 3, readOnly: true,
